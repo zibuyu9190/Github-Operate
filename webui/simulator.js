@@ -8,6 +8,8 @@
     remote: { button: '模拟协作者', owner: '协作者', terminal: '协作者本地' },
     integrator: { button: '合并负责人', owner: '合并负责人', terminal: '合并负责人' }
   };
+  // hard reset 会丢弃所有已跟踪文件的未提交改动，不能仅描述成撤销冲突文件。
+  const STASH_CONFLICT_HINT = '编辑冲突文件并 git add <文件> 标记解决，全部解决后即可正常提交。\n放弃本次恢复可使用 git reset --hard HEAD：暂存区和已跟踪文件恢复到 HEAD，丢弃这些文件的未提交改动；原 stash 记录仍保留。';
   const value = (map, key) => own(map, key) ? map[key] : undefined;
   const keys = (...maps) => [...new Set(maps.flatMap(map => Object.keys(map)))].sort();
   const same = (a, b) => keys(a, b).every(path => value(a, path) === value(b, path));
@@ -20,14 +22,15 @@
     return pending?.unresolved.length ? [...new Set([...paths, ...pending.unresolved])].sort() : paths;
   }
 
+  /** 文件区、终端和推荐共用状态；是否跟踪以暂存区为准，未解决冲突单独分类。 */
   function describeFiles(head, index, work, pending) {
     return pathsWithConflicts(pending, head, index, work).map(path => {
       const conflict = Boolean(pending?.unresolved.includes(path));
       return {
         path,
-        staged: value(head, path) !== value(index, path),
-        unstaged: value(index, path) !== value(work, path),
-        untracked: !conflict && !own(head, path) && !own(index, path) && own(work, path),
+        staged: !conflict && value(head, path) !== value(index, path),
+        unstaged: !conflict && own(index, path) && value(index, path) !== value(work, path),
+        untracked: !conflict && !own(index, path) && own(work, path),
         deleted: !own(work, path),
         conflict
       };
@@ -166,8 +169,9 @@
       if (!own(this.work, path)) throw new Error(this.owner + '工作区中没有这个文件。');
       delete this.work[path];
     }
-    fileStatus() {
-      return describeFiles(this.base, this.index, this.work, this.pending);
+    /** 可传入草稿快照供推荐预览，不保存草稿或修改仓库。 */
+    fileStatus(work = this.work) {
+      return describeFiles(this.base, this.index, work, this.pending);
     }
     isClean() { return same(this.base, this.index) && same(this.index, this.work); }
     /** 复用同一引擎的提交、推送和整合语义，不借用“我的本地”的对象或引用。 */
@@ -186,13 +190,14 @@
       return repository;
     }
 
+    /** 分离 HEAD 没有上游，不能让 null 经对象索引转换成同名分支。 */
     commandContext(sim) {
       const repository = this.commandRepository(sim);
-      const upstream = this.upstreams[this.branch], destination = upstream || this.branch;
-      const actual = sim.state.remote.branches[destination], local = repository.ancestors(this.baseId), remote = repository.ancestors(actual, sim.state.remote.commits);
+      const upstream = this.branch ? this.upstreams[this.branch] : null, destination = upstream || this.branch;
+      const actual = destination ? sim.state.remote.branches[destination] : undefined, local = repository.ancestors(this.baseId), remote = repository.ancestors(actual, sim.state.remote.commits);
       return { mode: this.actor, state: repository.state, files: repository.fileStatus(), upstream, actual,
         stale: Object.keys(sim.state.remote.branches).some(branch => this.tracking[branch] !== sim.state.remote.branches[branch]),
-        ahead: [...local].filter(id => !remote.has(id)).length, behind: [...remote].filter(id => !local.has(id)).length };
+        ahead: this.branch ? [...local].filter(id => !remote.has(id)).length : null, behind: this.branch ? [...remote].filter(id => !local.has(id)).length : null };
     }
 
     /** 只发布命令成功的阶段；各身份使用全局唯一提交编号，各自保存本地提交。 */
@@ -241,7 +246,7 @@
         const pending = this.state.pending;
         const readOnly = ['status', 'log', 'diff', 'show', 'remote', 'reflog'].includes(command.name) || (['branch', 'tag'].includes(command.name) && command.action === 'list') || (command.name === 'stash' && command.action === 'list');
         const discardStashConflict = pending?.type === 'stash' && command.name === 'reset' && command.mode === 'hard';
-        if (pending?.type === 'stash' && !readOnly && command.name !== 'add' && !discardStashConflict) throw new Error('stash 恢复冲突尚未解决：编辑后 git add；也可 reset --hard 丢弃恢复结果。stash 记录仍保留，没有 --continue 或 --abort。');
+        if (pending?.type === 'stash' && !readOnly && command.name !== 'add' && !discardStashConflict) throw new Error('stash 恢复冲突尚未解决。' + STASH_CONFLICT_HINT);
         if (pending && pending.type !== 'stash' && !readOnly && command.name !== 'add' && !(command.name === pending.type && ['continue', 'abort', 'skip'].includes(command.action)) && !(command.name === 'commit' && pending.type === 'merge' && !command.amend)) {
           throw new Error('当前处于 ' + this.state.pending.type + ' 处理中，请先解决并继续，或使用对应的 --abort。');
         }
@@ -381,15 +386,16 @@
       delete this.state.work[path];
     }
 
-    fileStatus() {
-      return describeFiles(this.headTree(), this.state.index, this.state.work, this.state.pending);
+    /** 可传入草稿快照供推荐预览，不保存草稿或修改仓库。 */
+    fileStatus(work = this.state.work) {
+      return describeFiles(this.headTree(), this.state.index, work, this.state.pending);
     }
 
     /** 分别比较 HEAD→暂存区、暂存区→工作区；查看状态不改变快照或同步远程。 */
     status() {
       const name = this.state.head.branch || ('分离 HEAD：' + this.headId());
       const header = ['当前分支：' + name], blocks = [];
-      const upstream = this.state.upstreams[this.state.head.branch];
+      const upstream = this.state.head.branch ? this.state.upstreams[this.state.head.branch] : null;
       if (upstream && own(this.state.tracking, upstream)) {
         const local = this.ancestors(this.headId()), remote = this.ancestors(this.state.tracking[upstream]);
         header.push('相对 origin/' + upstream + '：领先 ' + [...local].filter(x => !remote.has(x)).length + '，落后 ' + [...remote].filter(x => !local.has(x)).length + '（基于最近同步的引用）');
@@ -398,21 +404,21 @@
       blocks.push(header.join('\n'));
       const head = this.headTree(), { index, work, pending } = this.state;
       const staged = [], unstaged = [], untracked = [], conflicts = [];
-      for (const path of pathsWithConflicts(pending, head, index, work)) {
-        if (pending?.unresolved.includes(path)) {
+      for (const file of this.fileStatus()) {
+        const { path } = file;
+        if (file.conflict) {
           // 冲突类型来自合并时的三个版本，不能因用户编辑或删除工作区文件而改变。
           const conflict = pending.conflicts[path];
           const label = conflict.base === null ? '双方新增' : conflict.ours === null ? '本地删除、对方修改' : conflict.theirs === null ? '本地修改、对方删除' : '双方修改';
           conflicts.push('  ' + label + '：' + path);
           continue;
         }
-        if (value(head, path) !== value(index, path)) {
+        if (file.staged) {
           const label = !own(head, path) ? '新增' : !own(index, path) ? '删除' : '修改';
           staged.push('  ' + label + '：' + path);
         }
-        // 是否跟踪以暂存区为准：rm --cached 后仍在工作区的文件同时属于未跟踪文件。
-        if (!own(index, path) && own(work, path)) untracked.push('  ' + path);
-        else if (own(index, path) && value(index, path) !== value(work, path)) {
+        if (file.untracked) untracked.push('  ' + path);
+        else if (file.unstaged) {
           unstaged.push('  ' + (own(work, path) ? '修改' : '删除') + '：' + path);
         }
       }
@@ -420,7 +426,7 @@
         // 工作区还有编辑时先提示暂存，避免把尚未暂存的解决结果误判为空操作。
         const emptyResult = same(head, index) && same(index, work);
         let hint;
-        if (pending.type === 'stash') hint = '编辑冲突文件并 git add <文件> 标记解决，全部解决后即可正常提交；stash 记录仍保留。';
+        if (pending.type === 'stash') hint = STASH_CONFLICT_HINT;
         else if (!conflicts.length && emptyResult && pending.type === 'cherry-pick') hint = '当前摘取改动为空，使用 git cherry-pick --skip 丢弃当前解决结果并跳过，或 git cherry-pick --abort 中止。';
         else if (!conflicts.length && emptyResult && pending.type === 'revert') hint = '当前反向改动为空，使用 git revert --abort 中止。';
         else hint = (conflicts.length ? '解决冲突并暂存后，' : '检查并暂存解决结果后，') + '使用 git ' + pending.type + ' --continue 继续，或 git ' + pending.type + ' --abort 中止。';
@@ -536,7 +542,7 @@
       if (Object.keys(merged.conflicts).length) {
         this.applyMerge(merged, op); this.state.pending = op;
         this.state.work = { ...loose, ...this.state.work, ...clone(item.untracked) };
-        return { conflict: true, output: 'CONFLICT：' + op.unresolved.join('、') + '\n' + label + ' 已保留。', explanation: 'stash 恢复时发生冲突。编辑文件并 add，全部标记解决后即可正常提交；没有 stash --continue 或 --abort。记录继续保留。' };
+        return { conflict: true, output: 'CONFLICT：' + op.unresolved.join('、') + '\n' + label + ' 已保留。', explanation: 'stash 恢复时发生冲突。' + STASH_CONFLICT_HINT };
       }
       this.state.work = { ...loose, ...merged.tree, ...clone(item.untracked) };
       this.state.index = clone(head);

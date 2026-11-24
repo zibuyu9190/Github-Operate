@@ -145,8 +145,8 @@
           break;
         case 'add': {
           offer('.', '暂存所有新增、修改和删除', '文件');
-          const paths = [...context.files].sort((a, b) => Number(b.unstaged || b.conflict) - Number(a.unstaged || a.conflict));
-          for (const file of paths) if (!args.includes(file.path)) offer(file.path, file.conflict ? '冲突文件：检查内容后暂存' : file.unstaged ? '有待暂存的改动' : '已跟踪文件', '文件');
+          const paths = [...context.files].sort((a, b) => Number(b.unstaged || b.untracked || b.conflict) - Number(a.unstaged || a.untracked || a.conflict));
+          for (const file of paths) if (!args.includes(file.path)) offer(file.path, file.conflict ? '冲突文件：检查内容后暂存' : file.untracked ? '未跟踪文件：add 后纳入暂存区' : file.unstaged ? '有待暂存的改动' : '已跟踪文件', '文件');
           break;
         }
         case 'commit':
@@ -248,7 +248,8 @@
   function recommend(context) {
     const { state, files, scene } = context, result = [];
     const add = (command, description) => { if (!result.some(x => x.command === command)) result.push({ command, description }); };
-    const changed = files.filter(f => f.unstaged || f.conflict), staged = files.some(f => f.staged);
+    // 未跟踪文件也需要 add，但不属于可用普通 diff 查看或 restore 丢弃的未暂存改动。
+    const changed = files.filter(f => f.unstaged || f.untracked || f.conflict), staged = files.some(f => f.staged);
     const op = state.pending, current = headId(state);
     if (op) {
       const hasMarkers = path => hasConflictMarkers(state.work[path]);
@@ -270,7 +271,7 @@
       else if (staged) add('git restore --staged ' + quote(files.find(f => f.staged).path), '取消该文件暂存，保留工作区修改');
       add('git status', '确认哪些改动已暂存、哪些仍在工作区');
     } else {
-      const upstream = state.upstreams[state.head.branch], remote = state.tracking[upstream];
+      const upstream = state.head.branch ? state.upstreams[state.head.branch] : null, remote = upstream ? state.tracking[upstream] : undefined;
       const stale = Object.keys(state.remote.branches).some(name => state.remote.branches[name] !== state.tracking[name]);
       if (stale) add('git fetch origin', '远程有新变化，先更新本地 origin/* 引用');
       if (context.mode === 'integrator') {

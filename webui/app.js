@@ -349,14 +349,11 @@
 
   /** 草稿也参与下一步推荐，但读取建议本身不会保存文件或改变虚拟仓库。 */
   function localAssistContext() {
-    const files = sim.fileStatus().map(file => ({ ...file }));
     let state = sim.state;
     if (dirty && selectedFile) {
-      const file = files.find(item => item.path === selectedFile);
-      if (file) file.unstaged = localEditorText() !== sim.state.index[selectedFile];
       state = { ...sim.state, work: { ...sim.state.work, [selectedFile]: localEditorText() } };
     }
-    return { state, files, scene: sim.scene };
+    return { state, files: sim.fileStatus(state.work), scene: sim.scene };
   }
 
   function assistContext() {
@@ -366,8 +363,7 @@
     const context = session.workspace.commandContext(sim);
     if (session.dirty && session.selectedFile) {
       context.state.work[session.selectedFile] = session.buffer;
-      const file = context.files.find(item => item.path === session.selectedFile);
-      if (file) file.unstaged = session.buffer !== context.state.index[session.selectedFile];
+      context.files = session.workspace.fileStatus(context.state.work);
     }
     return context;
   }
@@ -704,17 +700,7 @@
     renderCode($('index-file'), readFile(workspace.index), readFile(workspace.base), true);
     renderCode($('work-diff'), work, readFile(workspace.index), true);
 
-    $('file-state').replaceChildren(node('span', '', path || '暂无文件'));
-    if (status?.conflict) $('file-state').append(node('span', 'state-tag conflict', '冲突待解决'));
-    if (status?.staged) $('file-state').append(node('span', 'state-tag', '已暂存'));
-    if (session.dirty || status?.unstaged) {
-      $('file-state').append(
-        node('span', 'state-tag dirty', session.dirty ? '草稿未保存' : status.deleted ? '工作区删除' : '未暂存')
-      );
-    } else if (!status?.staged && !status?.conflict) {
-      $('file-state').append(node('span', 'state-tag', '三个区域一致'));
-    }
-    renderFileMarkerNotice(work);
+    renderFileState(path, status, session.dirty);
     $('editor-status').textContent = session.dirty ? owner + '草稿 · 执行命令时自动保存' : '编辑后保存到' + owner + '工作区';
 
     const context = workspace.commandContext(sim);
@@ -752,6 +738,20 @@
     renderLesson();
   }
 
+  /** 三个身份共用已保存快照的状态标签；未保存草稿独立标记，不写入仓库快照。 */
+  function renderFileState(path, status, unsaved) {
+    const container = $('file-state');
+    container.replaceChildren(node('span', '', path || '暂无文件'));
+    if (!status) return;
+    if (status.conflict) container.append(node('span', 'state-tag conflict', '冲突待解决'));
+    if (status.staged) container.append(node('span', 'state-tag', '已暂存'));
+    if (status.untracked) container.append(node('span', 'state-tag dirty', '未跟踪'));
+    else if (status.unstaged) container.append(node('span', 'state-tag dirty', status.deleted ? '工作区删除' : '未暂存改动'));
+    if (unsaved) container.append(node('span', 'state-tag dirty', '草稿未保存'));
+    else if (!status.conflict && !status.staged && !status.unstaged && !status.untracked) container.append(node('span', 'state-tag', '三个区域一致'));
+    renderFileMarkerNotice($('file-editor').value);
+  }
+
   function renderLocalFiles() {
     const files = sim.fileStatus();
     const paths = files.map(file => file.path);
@@ -778,16 +778,7 @@
     $('delete-file').disabled = !selectedFile || work === undefined;
     $('editor-status').textContent = dirty ? '编辑草稿尚未保存' : work === undefined ? '工作区已删除 · 保存可恢复' : '编辑后保存到工作区';
 
-    $('file-state').replaceChildren();
-    if (state) {
-      $('file-state').append(node('span', '', selectedFile));
-      if (state.conflict) $('file-state').append(node('span', 'state-tag conflict', '冲突待解决'));
-      else if (!state.staged && !state.unstaged) $('file-state').append(node('span', 'state-tag', '三个区域一致'));
-      if (state.staged) $('file-state').append(node('span', 'state-tag', '已暂存'));
-      if (state.untracked) $('file-state').append(node('span', 'state-tag dirty', '未跟踪'));
-      else if (state.unstaged) $('file-state').append(node('span', 'state-tag dirty', state.deleted ? '工作区删除' : '未暂存改动'));
-      renderFileMarkerNotice(dirty ? localEditorText() : work);
-    }
+    renderFileState(selectedFile, state, dirty);
 
     renderConflict(sim.state, selectedFile);
     renderCode($('work-diff'), work, index, true);
@@ -981,18 +972,19 @@
   });
 
   $('file-editor').addEventListener('input', () => {
-    renderFileMarkerNotice($('file-editor').value);
     if (editorMode !== 'local') {
       const session = remoteSession();
       if (session) {
         session.buffer = $('file-editor').value;
         session.dirty = true;
+        renderFileState(session.selectedFile, session.workspace.fileStatus().find(file => file.path === session.selectedFile), true);
         $('editor-status').textContent = roles[editorMode].owner + '草稿 · 执行命令时自动保存';
         renderRecommendations();
       }
       return;
     }
     dirty = true;
+    renderFileState(selectedFile, sim.fileStatus().find(file => file.path === selectedFile), true);
     $('editor-status').textContent = '编辑草稿 · 执行命令时自动保存';
     renderRecommendations();
     renderLesson();

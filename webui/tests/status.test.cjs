@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { Simulator, RemoteWorkspace } = require('../simulator.js');
+const { recommend } = require('../command-assist.js');
 
 function run(repository, command) {
   const result = repository.execute(command);
@@ -97,6 +98,61 @@ test('status 将 rm --cached 后仍在工作区的路径同时列为暂存删除
   assert.equal(sim.state.work['hello.txt'], original);
 });
 
+test('三个身份的文件状态、草稿预览和 status 对未跟踪文件使用相同判定', () => {
+  for (const actor of ['local', 'remote', 'integrator']) {
+    const sim = new Simulator(), remote = sim.state.remote;
+    const repository = actor === 'local' ? sim : new RemoteWorkspace('main', remote.commits[remote.branches.main], remote, actor);
+    const execute = command => actor === 'local' ? repository.execute(command) : repository.execute(sim, command);
+    repository.editFile('new.txt', '');
+    assert.equal(execute('git rm --cached hello.txt').ok, true);
+    const before = sim.snapshot(), ownBefore = structuredClone(repository);
+    const files = repository.fileStatus();
+    assert.deepEqual(files.find(file => file.path === 'new.txt'),
+      { path: 'new.txt', staged: false, unstaged: false, untracked: true, deleted: false, conflict: false });
+    assert.deepEqual(files.find(file => file.path === 'hello.txt'),
+      { path: 'hello.txt', staged: true, unstaged: false, untracked: true, deleted: false, conflict: false });
+    const output = execute('git status').output;
+    assert.equal(section(output, unstagedTitle), '');
+    assert.match(section(output, stagedTitle), /删除：hello\.txt/);
+    assert.match(section(output, untrackedTitle), /^  hello\.txt$/m);
+    assert.match(section(output, untrackedTitle), /^  new\.txt$/m);
+    const work = actor === 'local' ? sim.state.work : repository.work;
+    const preview = repository.fileStatus({ ...work, 'hello.txt': '未保存的草稿\n' });
+    assert.equal(preview.find(file => file.path === 'hello.txt').untracked, true);
+    assert.equal(preview.find(file => file.path === 'hello.txt').unstaged, false);
+    assert.deepEqual(sim.snapshot(), before);
+    assert.deepEqual(structuredClone(repository), ownBefore);
+  }
+});
+
+test('三个身份在分离 HEAD 时不会误读名为 null 的分支上游或推荐 pull', () => {
+  for (const actor of ['local', 'remote', 'integrator']) {
+    const sim = new Simulator(), remote = sim.state.remote;
+    const repository = actor === 'local' ? sim : new RemoteWorkspace('main', remote.commits[remote.branches.main], remote, actor);
+    const execute = command => actor === 'local' ? run(repository, command) : run({ execute: input => repository.execute(sim, input) }, command);
+    execute('git switch -c null');
+    repository.editFile('hello.txt', 'null 分支新提交\n');
+    execute('git add hello.txt'); execute('git commit -m "更新 null 分支"');
+    execute('git push -u origin null');
+    assert.match(execute('git status').output, /相对 origin\/null：领先 0，落后 0/);
+    execute('git switch --detach HEAD~1');
+    const before = sim.snapshot(), ownBefore = structuredClone(repository);
+    const output = execute('git status').output;
+    assert.match(output, /分离 HEAD/);
+    assert.doesNotMatch(output, /相对 origin\/null|领先|落后/);
+    const context = actor === 'local' ? { state: sim.state, files: sim.fileStatus(), scene: sim.scene } : repository.commandContext(sim);
+    if (actor !== 'local') {
+      assert.equal(context.upstream, null);
+      assert.equal(context.actual, undefined);
+      assert.equal(context.ahead, null);
+      assert.equal(context.behind, null);
+    }
+    assert.ok(!recommend(context).some(item => /^git (?:pull|push)\b/.test(item.command)));
+    assert.deepEqual(sim.snapshot(), before);
+    assert.deepEqual(structuredClone(repository), ownBefore);
+  }
+});
+
 test('status 按原始冲突种类展示路径，删除工作区文件不会让未解决冲突消失', () => {
   for (const kind of ['修改', '本地删除', '对方删除', '新增']) {
     const sim = new Simulator();
@@ -114,6 +170,11 @@ test('status 按原始冲突种类展示路径，删除工作区文件不会让�
     const path = kind === '新增' ? 'new.txt' : 'hello.txt';
     const label = { 修改: '双方修改', 本地删除: '本地删除、对方修改', 对方删除: '本地修改、对方删除', 新增: '双方新增' }[kind];
     let output = status(sim);
+    const file = sim.fileStatus().find(file => file.path === path);
+    assert.equal(file.conflict, true);
+    assert.equal(file.staged, false);
+    assert.equal(file.unstaged, false);
+    assert.equal(file.untracked, false);
     assert.ok(section(output, conflictTitle).includes('  ' + label + '：' + path));
     assert.equal(section(output, stagedTitle), '');
     assert.equal(section(output, unstagedTitle), '');
@@ -201,7 +262,7 @@ test('status 对空 cherry-pick 和空 revert 给出可执行的处理方式，�
   run(revert, 'git revert --abort');
 });
 
-test('status 对 stash 冲突仅提示 add，全部解决后恢复普通暂存提示', () => {
+test('status 对 stash 冲突提示 add 与 hard reset 的影响，全部解决后恢复普通暂存提示', () => {
   const sim = new Simulator();
   sim.editFile('hello.txt', '临时改动\n');
   run(sim, 'git stash');
@@ -211,6 +272,10 @@ test('status 对 stash 冲突仅提示 add，全部解决后恢复普通暂存�
   const conflicted = status(sim);
   assert.match(conflicted, /进行中：stash/);
   assert.match(section(conflicted, conflictTitle), /git add <文件>.*标记解决/);
+  assert.match(conflicted, /git reset --hard HEAD/);
+  assert.match(conflicted, /暂存区和已跟踪文件恢复到 HEAD/);
+  assert.match(conflicted, /丢弃这些文件的未提交改动/);
+  assert.match(conflicted, /原 stash 记录仍保留/);
   assert.doesNotMatch(conflicted, /--continue|--abort|git restore/);
   sim.editFile('hello.txt', '整合内容\n');
   run(sim, 'git add hello.txt');
@@ -218,6 +283,30 @@ test('status 对 stash 冲突仅提示 add，全部解决后恢复普通暂存�
   assert.doesNotMatch(resolved, /进行中：stash/);
   assert.match(section(resolved, stagedTitle), /git restore --staged <文件>/);
   assert.equal(sim.state.stashes.length, 1);
+});
+
+test('三个身份按 stash 冲突提示放弃恢复时重置其他已跟踪改动，并保留原记录', () => {
+  for (const actor of ['local', 'remote', 'integrator']) {
+    const sim = new Simulator(), remote = sim.state.remote;
+    const repository = actor === 'local' ? sim : new RemoteWorkspace('main', remote.commits[remote.branches.main], remote, actor);
+    const execute = command => actor === 'local' ? run(repository, command) : run({ execute: input => repository.execute(sim, input) }, command);
+    repository.editFile('hello.txt', '临时修改\n'); execute('git stash');
+    repository.editFile('hello.txt', '当前提交\n');
+    execute('git add .'); execute('git commit -m "更新问候"');
+    assert.equal(execute('git stash pop').conflict, true);
+    repository.editFile('README.md', '其他未提交修改\n');
+    repository.editFile('private.txt', '无冲突的未跟踪文件\n');
+    const state = actor === 'local' ? sim.state : repository.commandRepository(sim).state;
+    const head = state.head.branch ? state.branches[state.head.branch] : state.head.id;
+    const stashes = structuredClone(state.stashes), tree = structuredClone(state.commits[head].tree);
+    assert.match(execute('git status').output, /git reset --hard HEAD/);
+    execute('git reset --hard HEAD');
+    const after = actor === 'local' ? sim.state : repository.commandRepository(sim).state;
+    assert.equal(after.pending, null);
+    assert.deepEqual(after.index, tree);
+    assert.deepEqual(after.work, { ...tree, 'private.txt': '无冲突的未跟踪文件\n' });
+    assert.deepEqual(after.stashes, stashes);
+  }
 });
 
 test('三个身份共用 status 分区，不读取其他身份的草稿或更新共享远程', () => {

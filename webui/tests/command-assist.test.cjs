@@ -44,6 +44,29 @@ test('文件名来自实时状态，支持空格、未闭合引号、多个文�
   assert.deepEqual(suggestions(sim, 'git add . && git sta'), []);
 });
 
+test('未跟踪文件独立于未暂存状态，仍推荐 add 并在补全中优先展示', () => {
+  const sim = new Simulator();
+  sim.editFile('draft.txt', '');
+  let file = sim.fileStatus().find(item => item.path === 'draft.txt');
+  assert.equal(file.untracked, true);
+  assert.equal(file.unstaged, false);
+  assert.equal(commands(sim)[0], 'git add draft.txt');
+  assert.ok(!commands(sim).includes('git diff'));
+  const offered = suggestions(sim, 'git add ');
+  assert.equal(offered[1].label, 'draft.txt');
+  assert.match(offered[1].description, /未跟踪/);
+  run(sim, 'git rm --cached hello.txt');
+  file = sim.fileStatus().find(item => item.path === 'hello.txt');
+  assert.equal(file.untracked, true);
+  assert.equal(file.unstaged, false);
+  assert.ok(commands(sim)[0].includes('hello.txt'));
+  assert.match(suggestions(sim, 'git add hello')[0].description, /未跟踪/);
+  run(sim, 'git add .');
+  sim.editFile('hello.txt', '已跟踪文件后续编辑\n');
+  assert.equal(sim.fileStatus().find(item => item.path === 'hello.txt').unstaged, true);
+  assert.match(suggestions(sim, 'git add hello')[0].description, /有待暂存的改动/);
+});
+
 test('分支、远程、提交和祖先引用随仓库变化，远程未下载的提交不能作为本地引用', () => {
   const sim = new Simulator('branches');
   run(sim, 'git branch feature-one');

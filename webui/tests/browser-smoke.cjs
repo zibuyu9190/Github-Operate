@@ -74,6 +74,63 @@ test('三个身份的 status 在终端与复制历史中保留状态分区和恢
   }
 });
 
+test('三个身份对 rm --cached 和新文件保持标签、草稿推荐与终端状态一致', async t => {
+  const page = await open(t, { width: 390, height: 844 });
+  const editor = page.locator('#file-editor'), state = page.locator('#file-state');
+  for (const actor of ['local', 'remote', 'integrator']) {
+    await page.locator('#terminal-' + actor).click();
+    await page.locator('#file-select').selectOption('hello.txt');
+    await command(page, 'git rm --cached hello.txt');
+    assert.match(await state.textContent(), /已暂存.*未跟踪/);
+    assert.doesNotMatch(await state.textContent(), /未暂存|三个区域一致/);
+    await editor.fill(actor + ' 未保存草稿\n');
+    await command(page, 'git status');
+    assert.match(await state.textContent(), /未跟踪/);
+    assert.doesNotMatch(await state.textContent(), /未暂存|三个区域一致/);
+    const output = await page.locator('#terminal .terminal-output').last().textContent();
+    assert.match(output, /删除：hello\.txt/);
+    assert.match(output, /未跟踪的文件（尚未 add）：[\s\S]*  hello\.txt/);
+    assert.doesNotMatch(output, /尚未暂存的更改/);
+    await page.locator('#new-file').click();
+    await page.locator('#new-path').fill(actor + '-new.txt');
+    await page.locator('#new-file-form button[type="submit"]').click();
+    assert.match(await state.textContent(), /未跟踪/);
+    assert.doesNotMatch(await state.textContent(), /未暂存|三个区域一致/);
+    await editor.fill(actor + ' 新文件草稿\n');
+    assert.match(await state.textContent(), /草稿未保存/);
+    assert.doesNotMatch(await state.textContent(), /三个区域一致/);
+    const recommendations = await page.locator('#quick-commands').textContent();
+    assert.match(recommendations, /git add/);
+    assert.ok(recommendations.includes(actor + '-new.txt'));
+    await command(page, 'git add .');
+    assert.match(await state.textContent(), /已暂存/);
+    assert.doesNotMatch(await state.textContent(), /未跟踪|未暂存/);
+    await editor.fill('<<<<<<< HEAD\n本地\n=======\n对方\n>>>>>>> other\n');
+    assert.match(await state.textContent(), /草稿未保存.*仍有冲突标记/);
+    await editor.fill(actor + ' add 后编辑\n');
+    assert.doesNotMatch(await state.textContent(), /仍有冲突标记/);
+    await command(page, 'git status');
+    assert.match(await state.textContent(), /已暂存.*未暂存/);
+  }
+});
+
+test('三个身份在 null 分支存在时进入分离 HEAD，终端与状态栏不显示该分支上游', async t => {
+  const page = await open(t);
+  for (const actor of ['local', 'remote', 'integrator']) {
+    await page.locator('#terminal-' + actor).click();
+    await command(page, 'git switch -c null');
+    await command(page, 'git push -u origin null');
+    await command(page, 'git switch --detach HEAD');
+    await command(page, 'git status');
+    const output = await page.locator('#terminal .terminal-output').last().textContent();
+    assert.match(output, /分离 HEAD/);
+    assert.doesNotMatch(output, /origin\/null|领先|落后/);
+    assert.match(await page.locator('#repository-status').textContent(), /分离 HEAD/);
+    assert.doesNotMatch(await page.locator('#repository-status .repository-status-upstream').textContent(), /origin\/null/);
+    assert.doesNotMatch(await page.locator('#quick-commands').textContent(), /git (?:pull|push)\b/);
+  }
+});
+
 test('打开三个弹窗时，问号快捷键不会叠加命令手册', async t => {
   const page = await open(t);
   for (const id of ['repository-browser', 'graph-viewer', 'help-dialog']) {
