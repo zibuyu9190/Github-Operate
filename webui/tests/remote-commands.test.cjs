@@ -79,7 +79,7 @@ test('协作者 status、diff、log、show 使用协作者快照，查看不改�
   const localId = sim.headId();
   draft.editFile('hello.txt', '协作者已暂存\n'); run(sim, draft, 'git add hello.txt'); draft.editFile('hello.txt', '协作者未暂存\n');
   const before = sim.snapshot(), buffer = structuredClone(draft);
-  assert.match(run(sim, draft, 'git status').output, /本地 main[\s\S]*已暂存\s+hello.txt[\s\S]*未暂存\s+hello.txt/);
+  assert.match(run(sim, draft, 'git status').output, /本地 main[\s\S]*待提交的更改（已暂存，尚未 commit）：[\s\S]*  修改：hello\.txt[\s\S]*尚未暂存的更改（工作区相对暂存区）：[\s\S]*  修改：hello\.txt/);
   assert.match(run(sim, draft, 'git diff').output, /-协作者已暂存[\s\S]*\+协作者未暂存/);
   assert.match(run(sim, draft, 'git diff --cached').output, /\+协作者已暂存/);
   assert.ok(run(sim, draft, 'git log --oneline --graph --all').output.includes(base));

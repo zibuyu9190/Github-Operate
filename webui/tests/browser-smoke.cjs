@@ -41,6 +41,39 @@ async function command(page, text) {
   assert.match(await page.locator('#terminal .terminal-command-status').last().textContent(), /成功|待解决冲突/);
 }
 
+test('三个身份的 status 在终端与复制历史中保留状态分区和恢复提示', async t => {
+  const page = await open(t, { width: 390, height: 844 });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { async writeText(text) { window.copiedStatusHistory = text; } }
+    });
+  });
+  const editor = page.locator('#file-editor');
+  for (const actor of ['local', 'remote', 'integrator']) {
+    await page.locator('#terminal-' + actor).click();
+    await editor.fill(actor + ' 暂存快照\n');
+    await command(page, 'git add hello.txt');
+    await editor.fill(actor + ' 后续编辑\n');
+    await command(page, 'git status');
+    const output = await page.locator('#terminal .terminal-output').last().textContent();
+    assert.match(output, /领先 0，落后 0/);
+    assert.match(output, /领先\/落后仅比较提交历史/);
+    assert.match(output, /待提交的更改（已暂存，尚未 commit）：[\s\S]*  修改：hello\.txt/);
+    assert.match(output, /尚未暂存的更改（工作区相对暂存区）：[\s\S]*  修改：hello\.txt/);
+    assert.match(output, /git restore --staged <文件>/);
+    assert.match(output, /git restore <文件> 丢弃未暂存修改/);
+    assert.equal(await page.locator('#terminal .terminal-output').last().locator('*').count(), 0);
+    assert.equal(await editor.inputValue(), actor + ' 后续编辑\n');
+    await page.evaluate(() => { window.copiedStatusHistory = ''; });
+    await page.locator('#terminal-history-copy').click();
+    await page.waitForFunction(() => Boolean(window.copiedStatusHistory));
+    const copied = await page.evaluate(() => window.copiedStatusHistory);
+    assert.ok(copied.includes(output));
+    assert.match(copied, /命令数量：2/);
+  }
+});
+
 test('打开三个弹窗时，问号快捷键不会叠加命令手册', async t => {
   const page = await open(t);
   for (const id of ['repository-browser', 'graph-viewer', 'help-dialog']) {

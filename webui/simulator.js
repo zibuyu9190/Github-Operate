@@ -385,25 +385,67 @@
       return describeFiles(this.headTree(), this.state.index, this.state.work, this.state.pending);
     }
 
+    /** 分别比较 HEAD→暂存区、暂存区→工作区；查看状态不改变快照或同步远程。 */
     status() {
       const name = this.state.head.branch || ('分离 HEAD：' + this.headId());
-      const output = ['当前分支：' + name];
+      const header = ['当前分支：' + name], blocks = [];
       const upstream = this.state.upstreams[this.state.head.branch];
       if (upstream && own(this.state.tracking, upstream)) {
         const local = this.ancestors(this.headId()), remote = this.ancestors(this.state.tracking[upstream]);
-        output.push('相对 origin/' + upstream + '：领先 ' + [...local].filter(x => !remote.has(x)).length + '，落后 ' + [...remote].filter(x => !local.has(x)).length + '（基于最近同步的引用）');
+        header.push('相对 origin/' + upstream + '：领先 ' + [...local].filter(x => !remote.has(x)).length + '，落后 ' + [...remote].filter(x => !local.has(x)).length + '（基于最近同步的引用）');
+        header.push('领先/落后仅比较提交历史，不包含尚未提交的文件改动。');
       }
-      if (this.state.pending) output.push('进行中：' + this.state.pending.type);
-      for (const f of this.fileStatus()) {
-        if (f.conflict) output.push('冲突待解决  ' + f.path);
-        else {
-          if (f.staged) output.push('已暂存      ' + f.path);
-          if (f.untracked) output.push('未跟踪      ' + f.path);
-          else if (f.unstaged) output.push((f.deleted ? '工作区删除  ' : '未暂存      ') + f.path);
+      blocks.push(header.join('\n'));
+      const head = this.headTree(), { index, work, pending } = this.state;
+      const staged = [], unstaged = [], untracked = [], conflicts = [];
+      for (const path of pathsWithConflicts(pending, head, index, work)) {
+        if (pending?.unresolved.includes(path)) {
+          // 冲突类型来自合并时的三个版本，不能因用户编辑或删除工作区文件而改变。
+          const conflict = pending.conflicts[path];
+          const label = conflict.base === null ? '双方新增' : conflict.ours === null ? '本地删除、对方修改' : conflict.theirs === null ? '本地修改、对方删除' : '双方修改';
+          conflicts.push('  ' + label + '：' + path);
+          continue;
+        }
+        if (value(head, path) !== value(index, path)) {
+          const label = !own(head, path) ? '新增' : !own(index, path) ? '删除' : '修改';
+          staged.push('  ' + label + '：' + path);
+        }
+        // 是否跟踪以暂存区为准：rm --cached 后仍在工作区的文件同时属于未跟踪文件。
+        if (!own(index, path) && own(work, path)) untracked.push('  ' + path);
+        else if (own(index, path) && value(index, path) !== value(work, path)) {
+          unstaged.push('  ' + (own(work, path) ? '修改' : '删除') + '：' + path);
         }
       }
-      if (!this.state.pending?.unresolved.length && this.isClean()) output.push('工作区干净，没有待提交的更改。');
-      return { output: output.join('\n'), explanation: 'status 只查看状态。工作区、暂存区和提交是三个独立的快照。' };
+      if (pending) {
+        // 工作区还有编辑时先提示暂存，避免把尚未暂存的解决结果误判为空操作。
+        const emptyResult = same(head, index) && same(index, work);
+        let hint;
+        if (pending.type === 'stash') hint = '编辑冲突文件并 git add <文件> 标记解决，全部解决后即可正常提交；stash 记录仍保留。';
+        else if (!conflicts.length && emptyResult && pending.type === 'cherry-pick') hint = '当前摘取改动为空，使用 git cherry-pick --skip 丢弃当前解决结果并跳过，或 git cherry-pick --abort 中止。';
+        else if (!conflicts.length && emptyResult && pending.type === 'revert') hint = '当前反向改动为空，使用 git revert --abort 中止。';
+        else hint = (conflicts.length ? '解决冲突并暂存后，' : '检查并暂存解决结果后，') + '使用 git ' + pending.type + ' --continue 继续，或 git ' + pending.type + ' --abort 中止。';
+        blocks.push('进行中：' + pending.type + '\n' + hint);
+      }
+      if (staged.length) blocks.push([
+        '待提交的更改（已暂存，尚未 commit）：',
+        ...(pending ? [] : ['  使用 git restore --staged <文件> 取消暂存，保留工作区内容。', '  使用 git commit -m "说明" 提交暂存内容。']),
+        ...staged
+      ].join('\n'));
+      if (unstaged.length) blocks.push([
+        '尚未暂存的更改（工作区相对暂存区）：',
+        '  使用 git add <文件> 更新暂存区。',
+        ...(pending ? [] : ['  使用 git restore <文件> 丢弃未暂存修改，恢复为暂存区内容。']),
+        ...unstaged
+      ].join('\n'));
+      if (untracked.length) blocks.push(['未跟踪的文件（尚未 add）：', '  使用 git add <文件> 将文件纳入暂存区。', ...untracked].join('\n'));
+      if (conflicts.length) blocks.push([
+        '未合并的路径（冲突待解决）：',
+        '  编辑文件，检查并移除冲突标记，再用 git add <文件> 标记解决；删除文件也需 add。',
+        ...(pending.type === 'rebase' ? ['  此处“本地”指当前 HEAD（新基点一侧），“对方”指正在重放的提交。'] : []),
+        ...conflicts
+      ].join('\n'));
+      if (!pending && !staged.length && !unstaged.length && !untracked.length) blocks.push('工作区干净，没有待提交的更改。');
+      return { output: blocks.join('\n\n'), explanation: 'status 只查看状态。已暂存比较暂存区与 HEAD，未暂存比较工作区与暂存区；同一文件可以同时出现在两部分。' };
     }
 
     log(c) {

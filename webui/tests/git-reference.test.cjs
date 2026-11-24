@@ -88,6 +88,54 @@ function fixture(t) {
   return { directory, sim, git, edit, remove, command, commit, assertState };
 }
 
+test('真实 Git 对照：status 分区匹配 porcelain 的暂存、未暂存和未跟踪状态', t => {
+  const f = fixture(t);
+  const titles = ['待提交的更改（已暂存，尚未 commit）：', '尚未暂存的更改（工作区相对暂存区）：', '未跟踪的文件（尚未 add）：'];
+  /** 从真实 Git 的 XY 状态读取预期结果，禁用重命名检测以匹配教学版边界。 */
+  const check = () => {
+    const expected = [[], [], []], labels = { A: '新增', M: '修改', D: '删除' };
+    const porcelain = f.git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames']).stdout;
+    for (const entry of porcelain.split('\0').filter(Boolean)) {
+      const path = entry.slice(3);
+      if (entry.startsWith('??')) expected[2].push('  ' + path);
+      else {
+        for (let column = 0; column < 2; column++) {
+          if (entry[column] === ' ') continue;
+          assert.ok(labels[entry[column]], '测试场景中出现未预期的状态：' + entry);
+          expected[column].push('  ' + labels[entry[column]] + '：' + path);
+        }
+      }
+    }
+    const before = f.sim.snapshot(), output = f.command('status').output;
+    assert.deepEqual(f.sim.snapshot(), before);
+    for (let i = 0; i < titles.length; i++) {
+      const block = output.split('\n\n').find(text => text.startsWith(titles[i])) || '';
+      const rows = block.split('\n').slice(1).filter(line => line.startsWith('  ') && !line.startsWith('  使用 '));
+      assert.deepEqual(rows.sort(), expected[i].sort(), titles[i] + '\n' + porcelain);
+    }
+  };
+  check();
+  f.edit('new file.txt', '');
+  f.edit('hello.txt', '暂存快照\n');
+  f.remove('README.md');
+  f.command('add', '.');
+  check();
+  f.edit('hello.txt', 'add 后的工作区编辑\n');
+  f.remove('new file.txt');
+  check();
+  f.command('restore', 'new file.txt');
+  f.command('restore', '--staged', 'new file.txt');
+  check();
+  f.command('restore', 'hello.txt');
+  f.command('rm', '--cached', 'hello.txt');
+  check();
+  f.command('restore', '--staged', 'hello.txt');
+  check();
+  f.command('restore', 'hello.txt');
+  check();
+  f.assertState();
+});
+
 test('真实 Git 对照：删除与修改冲突可用指定路径或 add . 暂存删除', t => {
   const f = fixture(t);
   f.command('branch', 'other');
@@ -100,7 +148,7 @@ test('真实 Git 对照：删除与修改冲突可用指定路径或 add . 暂�
     assert.match(f.command('diff', '--cached').output, /未合并路径：hello\.txt/);
     f.remove('hello.txt');
     const status = f.command('status').output;
-    assert.match(status, /冲突待解决\s+hello\.txt/);
+    assert.match(status, /未合并的路径（冲突待解决）：[\s\S]*  本地(?:删除、对方修改|修改、对方删除)：hello\.txt/);
     assert.doesNotMatch(status, /工作区干净/);
     f.command('add', pathspec);
     assert.deepEqual(f.sim.state.pending.unresolved, []);
