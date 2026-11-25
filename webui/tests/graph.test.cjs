@@ -310,6 +310,99 @@ function segmentsMeet([a, b], [c, d]) {
   return cross(a, b, c) * cross(a, b, d) <= epsilon && cross(c, d, a) * cross(c, d, b) <= epsilon;
 }
 
+/** 对最终 SVG 同时检查提交线和引用指针，防止仅移动节点后把交叉转移到标签附近。 */
+function assertRoutesClear(view, state) {
+  assertLabelsClear(view, state);
+  const layout = view.graph.layout(state);
+  assert.deepEqual(Array.from(layout.edges, edge => edge.commit + '→' + edge.parent),
+    Array.from(layout.commits).flatMap(commit => Array.from(commit.parents, parent => commit.id + '→' + parent)), '每条真实父关系都必须绘制，不能靠隐藏连线消除交叉');
+  assert.deepEqual(view.all().filter(e => e.attrs.class === 'commit-edge').map(e => e.attrs.d), Array.from(layout.edges, edge => edge.path));
+  const routes = layout.edges.map(edge => ({ key: edge.commit + '→' + edge.parent, segments: pathSegments(edge.path) }));
+  const pointers = view.all().filter(e => e.attrs.class === 'branch-tag').map(tag => ({
+    key: tag.attrs['data-ref'],
+    segments: pathSegments(tag.children.find(e => e.attrs.class === 'branch-pointer').attrs.d, tag.attrs.transform.match(/-?\d+(?:\.\d+)?/g).map(Number))
+  }));
+  for (let i = 0; i < routes.length; i++) for (const other of [...routes.slice(i + 1), ...pointers]) {
+    assert.ok(!routes[i].segments.some(a => other.segments.some(b => segmentsMeet(a, b))), routes[i].key + ' 与 ' + other.key + ' 不应交叉或贴合');
+  }
+  return layout;
+}
+
+for (const count of [1, 2, 3, 5, 8]) test('可快进历史使用 --no-ff 后主线与功能线分开，推送前后均无交叉：提交数=' + count, () => {
+  const sim = new Simulator(), view = renderer(true);
+  run(sim, 'git switch -c dev'); run(sim, 'git push -u origin dev');
+  const feature = [];
+  for (let i = 0; i < count; i++) feature.push(commitFile(sim, 'dev.txt', String(i)));
+  run(sim, 'git push'); run(sim, 'git switch main'); run(sim, 'git merge --no-ff origin/dev');
+  const merge = sim.headId(), before = sim.snapshot();
+  for (const pushed of [false, true]) {
+    if (pushed) run(sim, 'git push');
+    const snapshot = sim.snapshot(), layout = assertRoutesClear(view, sim.state);
+    assert.equal(layout.positions.get(merge).y, layout.positions.get('C2').y, '合并提交应回到主线');
+    for (const id of feature) assert.equal(layout.positions.get(id).y, layout.positions.get(feature[0]).y);
+    assert.notEqual(layout.positions.get(feature[0]).y, layout.positions.get(merge).y, '功能提交应占用独立通道');
+    assert.deepEqual(Array.from(layout.objects[merge].parents), ['C2', feature.at(-1)]);
+    assert.deepEqual(view.graph.layout(sim.state).edges, layout.edges);
+    assert.deepEqual(sim.snapshot(), snapshot);
+  }
+  assert.deepEqual(sim.state.commits, before.commits);
+});
+
+test('连续与嵌套的 --no-ff 合并复用主线且内层功能线独立，删除引用和切换 HEAD 不改变通道', () => {
+  const sim = new Simulator(), view = renderer(true);
+  run(sim, 'git switch -c dev');
+  commitFile(sim, 'dev.txt', '1');
+  run(sim, 'git switch -c feature');
+  commitFile(sim, 'feature.txt', '1'); commitFile(sim, 'feature.txt', '2');
+  run(sim, 'git switch dev'); run(sim, 'git merge --no-ff feature');
+  run(sim, 'git switch main'); run(sim, 'git merge --no-ff dev');
+  const firstMerge = sim.headId();
+  run(sim, 'git switch dev'); run(sim, 'git merge main');
+  commitFile(sim, 'dev.txt', '2');
+  run(sim, 'git switch main'); run(sim, 'git merge --no-ff dev');
+  const layout = assertRoutesClear(view, sim.state);
+  assert.equal(layout.positions.get(sim.headId()).y, layout.positions.get(firstMerge).y);
+  run(sim, 'git branch -d feature'); run(sim, 'git branch -d dev');
+  // 标签数量变化可以收回横向留白，历史的上下通道仍应保持不变。
+  for (const [id, point] of layout.positions) assert.equal(view.graph.layout(sim.state).positions.get(id).y, point.y);
+  assertRoutesClear(view, sim.state);
+  run(sim, 'git switch --detach HEAD');
+  for (const [id, point] of layout.positions) assert.equal(view.graph.layout(sim.state).positions.get(id).y, point.y);
+  assertRoutesClear(view, sim.state);
+});
+
+test('功能分支在强制合并后继续提交仍沿用侧线，带长标签再次合并时避开所有指针', () => {
+  const sim = new Simulator(), view = renderer(true);
+  run(sim, 'git switch -c dev');
+  const first = commitFile(sim, 'dev.txt', '1');
+  run(sim, 'git switch main'); run(sim, 'git merge --no-ff dev');
+  run(sim, 'git switch dev');
+  const next = commitFile(sim, 'dev.txt', '2');
+  run(sim, 'git switch main'); run(sim, 'git merge --no-ff dev');
+  for (let i = 0; i < 5; i++) run(sim, 'git branch feature-with-a-long-name-' + i);
+  const layout = assertRoutesClear(view, sim.state);
+  assert.equal(layout.positions.get(first).y, layout.positions.get(next).y);
+});
+
+test('功能分支先同步集成线再使用 --no-ff 汇入：保留真实父关系且提交线不交叉', () => {
+  const sim = new Simulator(), view = renderer(true);
+  run(sim, 'git switch -c order');
+  commitFile(sim, 'order.txt', '1'); commitFile(sim, 'order.txt', '2');
+  run(sim, 'git switch main'); run(sim, 'git merge --no-ff order');
+  run(sim, 'git switch --detach C2'); run(sim, 'git switch -c cart');
+  commitFile(sim, 'cart.txt', '1'); run(sim, 'git merge main');
+  run(sim, 'git switch main'); run(sim, 'git merge --no-ff cart');
+  assertRoutesClear(view, sim.state);
+});
+
+for (const branch of ['main', 'bugFix']) test('已有上下分叉的 ' + branch + ' 分支再强制合并功能线时不挤占另一分支', () => {
+  const sim = new Simulator('branches'), view = renderer(true);
+  run(sim, 'git switch ' + branch); run(sim, 'git switch -c feature');
+  commitFile(sim, 'feature.txt', '1'); commitFile(sim, 'feature.txt', '2');
+  run(sim, 'git switch ' + branch); run(sim, 'git merge --no-ff feature');
+  assertRoutesClear(view, sim.state);
+});
+
 for (const left of [false, true]) test('不等长分支合并与镜像：连线走内部短路径，无交叉或共享线段，上侧长链=' + left, () => {
   const sim = unevenMerge(left), view = renderer(false), before = sim.snapshot();
   const layout = view.graph.layout(sim.state), merge = layout.objects[sim.headId()];

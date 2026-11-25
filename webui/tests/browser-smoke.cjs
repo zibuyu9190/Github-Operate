@@ -530,6 +530,60 @@ test('分叉场景初次进入和展开详情时，所有节点、标签与连�
   }
 });
 
+/** 使用浏览器实际计算的 SVG 路径检测交叉，覆盖标签 transform 与响应式缩放。 */
+async function noCrossingGraph(page) {
+  const result = await page.locator('#graph').evaluate(svg => {
+    const routes = [...svg.querySelectorAll('.commit-edge, .branch-pointer')].map((path, i) => {
+      const length = path.getTotalLength(), matrix = path.getCTM(), points = [];
+      for (let step = 0; step <= 160; step++) points.push(path.getPointAtLength(length * step / 160).matrixTransform(matrix));
+      return { key: path.closest('[data-ref]')?.dataset.ref || 'edge-' + i, edge: path.classList.contains('commit-edge'), points };
+    });
+    const meet = (a, b, c, d) => {
+      if (Math.max(a.x, b.x) < Math.min(c.x, d.x) || Math.max(c.x, d.x) < Math.min(a.x, b.x) ||
+          Math.max(a.y, b.y) < Math.min(c.y, d.y) || Math.max(c.y, d.y) < Math.min(a.y, b.y)) return false;
+      const cross = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+      return cross(a, b, c) * cross(a, b, d) <= 0 && cross(c, d, a) * cross(c, d, b) <= 0;
+    };
+    const crossings = [];
+    for (let i = 0; i < routes.length; i++) for (const other of routes.slice(i + 1)) {
+      const route = routes[i]; if (!route.edge && !other.edge) continue;
+      if (route.points.slice(1).some((point, k) => other.points.slice(1).some((end, j) => meet(route.points[k], point, other.points[j], end)))) crossings.push([route.key, other.key]);
+    }
+    return {
+      crossings,
+      lanes: [...new Set([...svg.querySelectorAll('.commit-node')].map(node => node.transform.baseVal.consolidate().matrix.f))]
+    };
+  });
+  assert.deepEqual(result.crossings, []);
+  assert.equal(result.lanes.length, 2);
+  await completeGraph(page);
+}
+
+test('--no-ff 的提交图在桌面、手机横竖屏和放大图中均保留两条清楚的通道', async t => {
+  const page = await open(t, { width: 1366, height: 768 });
+  await command(page, 'git switch -c dev'); await command(page, 'git push -u origin dev');
+  for (let i = 0; i < 2; i++) {
+    await page.locator('#file-editor').fill('功能开发 ' + i + '\n');
+    await command(page, 'git add hello.txt'); await command(page, 'git commit -m "功能开发"');
+  }
+  await command(page, 'git push'); await command(page, 'git switch main');
+  await command(page, 'git merge --no-ff origin/dev');
+  await noCrossingGraph(page);
+  await command(page, 'git push');
+  for (const viewport of [{ width: 1366, height: 768 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
+    await page.setViewportSize(viewport);
+    await noCrossingGraph(page);
+    if (viewport.width === 1366) await page.locator('.visual-panel').screenshot({ path: path.join(scratch, 'no-ff-desktop.png') });
+    await page.locator('#graph-expand').click();
+    await noCrossingGraph(page);
+    await page.getByRole('button', { name: '适应大图画布' }).click();
+    await noCrossingGraph(page);
+    if (viewport.width === 390) await page.locator('#graph-viewer').screenshot({ path: path.join(scratch, 'no-ff-mobile.png') });
+    await page.getByRole('button', { name: '关闭放大图' }).click();
+    await noCrossingGraph(page);
+  }
+});
+
 test('长历史在新增提交、重播、缩放、放大查看与窄屏下始终完整显示', async t => {
   const page = await open(t);
   assert.equal(await page.locator('#scenes button').count(), 9);

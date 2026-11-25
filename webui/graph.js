@@ -101,14 +101,40 @@
       return refs;
     }
 
-    /** 连续提交继承父通道；同层分叉时上下分开，不按提交创建顺序重新排队。 */
+    /** 连续提交继承父通道；强制合并的侧线提前展开，排列只取决于提交拓扑。 */
     columns(rows) {
-      const columns = new Map();
+      const columns = new Map(), entries = new Map(), forced = new Set();
+      const objects = new Map(rows.flat().map(commit => [commit.id, commit]));
+      const ancestors = id => {
+        const found = new Set(), pending = [id];
+        while (pending.length) {
+          const next = pending.pop(); if (found.has(next)) continue;
+          found.add(next); pending.push(...objects.get(next).parents);
+        }
+        return found;
+      };
+      // 第一父提交已包含在侧线中时，同层没有两个节点，不能靠逐层排布识别分叉。
+      // 按祖先集合给侧线独占的历史预留通道；嵌套合并累加，连续合并可复用通道。
+      for (const commit of objects.values()) {
+        if (commit.parents.length < 2) continue;
+        const base = ancestors(commit.parents[0]);
+        for (const parent of commit.parents.slice(1)) {
+          const side = ancestors(parent);
+          if (!side.has(commit.parents[0])) continue;
+          forced.add(commit.id);
+          const lane = new Set([...side].filter(id => !base.has(id)));
+          for (const id of lane) for (const from of objects.get(id).parents) if (!lane.has(from)) {
+            if (!entries.has(id)) entries.set(id, new Map());
+            const offsets = entries.get(id); offsets.set(from, (offsets.get(from) || 0) + 1);
+          }
+        }
+      }
       for (const row of rows) {
-        const preferred = row.map(commit => ({
-          commit,
-          column: commit.parents.length ? commit.parents.reduce((sum, id) => sum + columns.get(id), 0) / commit.parents.length : 0
-        })).sort((a, b) => a.column - b.column || a.commit.order - b.commit.order);
+        const preferred = row.map(commit => {
+          const parents = forced.has(commit.id) ? [commit.parents[0]] : commit.parents;
+          const column = parents.length ? parents.reduce((sum, id) => sum + columns.get(id) + (entries.get(commit.id)?.get(id) || 0), 0) / parents.length : 0;
+          return { commit, column };
+        }).sort((a, b) => a.column - b.column || a.commit.order - b.commit.order);
         const blocks = [];
         // 减去序号后约束位置单调：只合并重叠区间，以最小平移保证相邻节点至少相隔一列。
         preferred.forEach((item, i) => {
@@ -176,7 +202,11 @@
         counters.set(ref.id, index + 1);
         const labelW = referenceWidth(ref), above = index % 2 === 0, height = ref.active ? LABEL_HEIGHT + 20 : LABEL_HEIGHT;
         const x = point.x + offsets.get(ref.key), y = above ? point.y - LABEL_GAP - height : point.y + LABEL_GAP;
-        return { ref, point, above, x, y, width: labelW, height };
+        // 指针几何同时交给绘制和连线避让，避免标签框没被穿过、指针却发生交叉。
+        const endX = point.x - x + 10, endY = point.y - y + (above ? -16 : 16);
+        const startY = above ? LABEL_HEIGHT - 5 : 5, bendY = point.y - y + (above ? -32 : 32);
+        const pointer = routePath([['M', 0, startY], ['L', -12, above ? height + 12 : -12], ['Q', -12, bendY, endX, endY]]);
+        return { ref, point, above, x, y, width: labelW, height, pointer };
       });
     }
 
@@ -195,7 +225,10 @@
       const starts = ports('commit', 'parent'), ends = ports('parent', 'commit');
       const obstacles = labels.map(label => ({ x: label.x - 6, y: label.y - 6, width: label.width + 12, height: label.height + 12 }));
       const nodeBoxes = [...positions].map(([id, point]) => ({ id, x: point.x - NODE_RADIUS - 6, y: point.y - NODE_RADIUS - 6, width: (NODE_RADIUS + 6) * 2, height: (NODE_RADIUS + 6) * 2 }));
-      const routed = [];
+      const routed = labels.map(label => ({
+        bounds: { left: label.x + label.pointer.bounds.left, right: label.x + label.pointer.bounds.right, top: label.y + label.pointer.bounds.top, bottom: label.y + label.pointer.bounds.bottom },
+        segments: label.pointer.segments.map(segment => segment.map(point => ({ x: point.x + label.x, y: point.y + label.y })))
+      }));
       for (const edge of [...edges].sort((a, b) => a.span - b.span)) {
         const point = positions.get(edge.commit), to = positions.get(edge.parent), startOffset = starts.get(edge), endOffset = ends.get(edge);
         const start = { x: point.x - Math.sqrt((NODE_RADIUS + 1) ** 2 - startOffset ** 2), y: point.y + startOffset };
@@ -213,22 +246,23 @@
           for (const box of blockers) for (const lane of [box.y - 14, box.y + box.height + 14]) if (lane >= 12 && lane <= height - 12) lanes.add(lane);
           for (const lane of lanes) candidates.push(roundedRoute([start, { x: incoming, y: start.y }, { x: incoming, y: lane }, { x: exit, y: lane }, { x: exit, y: end.y }, end]));
         }
-        let best, bestScore = Infinity;
+        let best, bestScore = Infinity, bestCrossings = Infinity;
         for (const candidate of candidates) {
           const { left, right, top, bottom } = candidate.bounds;
           // 路径包围盒不相交时无需逐段比较；接触边界的候选仍按原规则计分。
           if (blockers.some(box => right >= box.x && left <= box.x + box.width && bottom >= box.y && top <= box.y + box.height &&
             candidate.segments.some(segment => throughBox(segment, box)))) continue;
-          let score = candidate.segments.reduce((sum, [a, b]) => sum + Math.hypot(b.x - a.x, b.y - a.y), 0);
+          let score = candidate.segments.reduce((sum, [a, b]) => sum + Math.hypot(b.x - a.x, b.y - a.y), 0), crossings = 0;
           for (const previous of routed) {
             if (right < previous.bounds.left || left > previous.bounds.right || bottom < previous.bounds.top || top > previous.bounds.bottom) continue;
             let crossing = false, overlap = 0;
             for (const segment of candidate.segments) for (const other of previous.segments) {
               const contact = lineContact(segment, other); crossing ||= contact < 0; overlap += Math.max(0, contact);
             }
-            score += (crossing ? 280 : 0) + overlap * 8;
+            crossings += crossing ? 1 : 0; score += overlap * 8;
           }
-          if (score < bestScore) { best = candidate; bestScore = score; }
+          // 有无交叉优先于路径长度；不能为了少绕一段而穿过已经铺好的线。
+          if (crossings < bestCrossings || crossings === bestCrossings && score < bestScore) { best = candidate; bestScore = score; bestCrossings = crossings; }
         }
         // 相邻层边已由层间留白保证可通行；保底仍保留正确父子关系。
         const selected = best || candidates[0]; edge.path = selected.path; routed.push(selected);
@@ -274,17 +308,13 @@
         svg.append(group);
       }
       const tagPositions = new Map();
-      for (const { ref, point, above, x, y, width, height } of layout.labels) {
+      for (const { ref, x, y, width, pointer } of layout.labels) {
         const previous = this.previousTags?.get(ref.key);
         // 引用目标和 HEAD 身份也算变化，不能只比较坐标：同位置切分支仍需提示。
         const changed = options.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches &&
           (!previous || previous.id !== ref.id || previous.active !== ref.active || previous.x !== x || previous.y !== y);
         const group = element('g', { class: 'branch-tag' + (changed ? ' changed-ref' : ''), 'data-ref': ref.key, transform: `translate(${x} ${y})` });
-        const endX = point.x - x + 10, endY = point.y - y + (above ? -16 : 16);
-        // 指针从标签朝向节点的一侧接入，沿通道内侧绕开同节点的其他标签。
-        const startY = above ? LABEL_HEIGHT - 5 : 5, bendY = point.y - y + (above ? -32 : 32);
-        const innerY = above ? height + 12 : -12;
-        group.append(element('path', { class: 'branch-pointer', d: `M 0 ${startY} L -12 ${innerY} Q -12 ${bendY} ${endX} ${endY}`, 'marker-end': 'url(#label-arrow)' }));
+        group.append(element('path', { class: 'branch-pointer', d: pointer.path, 'marker-end': 'url(#label-arrow)' }));
         group.append(element('rect', { width, height: LABEL_HEIGHT, rx: 6, fill: ref.active ? '#34d399' : ref.color, 'stroke-dasharray': ref.small ? '4 2' : 'none' }));
         group.append(element('text', { x: width / 2, y: 16, 'text-anchor': 'middle' }, ref.text));
         if (ref.active) group.append(element('text', { class: 'head-caption', x: width / 2, y: 37, 'text-anchor': 'middle' }, state.head.branch ? 'HEAD' : '分离状态'));
