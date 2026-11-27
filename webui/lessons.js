@@ -106,7 +106,7 @@
     },
     reset: {
       goal: '从第三版退回上一提交，比较 soft、mixed、hard 对 HEAD、暂存区与工作区的不同影响。',
-      note: '三个方案分别从初始状态开始。换模式前点击页面右上角“重置场景”，再执行对应命令；只切换参考方案不会重置仓库。soft / mixed 练习完成时有待提交改动是正确结果。',
+      note: '三个方案分别从初始状态开始。换模式前用“撤销命令”退回起点，或点击页面右上角“重置场景”，再执行对应命令；只切换参考方案不会重置仓库。soft / mixed 练习完成时有待提交改动是正确结果。',
       routes: [
         {
           id: 'soft',
@@ -160,7 +160,7 @@
     },
     stash: {
       goal: '在 feature 临时保存已暂存、未暂存和未跟踪文件后切回 main 修复并 --amend，或用 restore 清理暂存与工作区改动。',
-      note: '两个方案分别从初始状态开始，比较前请先点击“重置场景”。方案一演示 stash -u 与 amend 修订；方案二演示 restore 区分暂存区和工作区。',
+      note: '两个方案分别从初始状态开始，比较前用“撤销命令”退回起点，或点击“重置场景”。方案一演示 stash -u 与 amend 修订；方案二演示 restore 区分暂存区和工作区。',
       routes: [
         {
           id: 'stash-amend',
@@ -198,7 +198,7 @@
     },
     rescue: {
       goal: '练习用 cherry-pick 精准摘取跨分支修复并打 tag，或用 revert 撤回提交并在误 reset --hard 后通过 reflog 救回。',
-      note: '两个方案各自独立，切换方案前请先“重置场景”。注意 reflog 的 HEAD@{n} 编号会随新移动命令递增，请先执行 git reflog 核对目标编号。',
+      note: '两个方案各自独立，切换方案前用“撤销命令”退回起点，或“重置场景”。注意 reflog 的 HEAD@{n} 编号会随新移动命令递增，请先执行 git reflog 核对目标编号。',
       routes: [
         {
           id: 'cherry-pick',

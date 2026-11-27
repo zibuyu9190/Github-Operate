@@ -24,6 +24,8 @@
   let localBuffer = '';
   let remoteSessions = new Map();
   let resetUndo = null;
+  const commandUndoLimit = 100;
+  let commandUndos = [];
 
   let commandSessions = new Map();
   const commandHistory = new GitTerminalHistory.History();
@@ -123,6 +125,23 @@
   terminalScope.setAttribute('role', 'status');
   terminalContext.append(terminalModes, terminalBranchLabel, terminalScope);
   $('terminal').before(terminalContext);
+
+  const commandUndoBar = node('div', 'command-undo');
+  const commandUndoButton = node('button', '', '撤销命令');
+  commandUndoButton.id = 'undo-command';
+  commandUndoButton.type = 'button';
+  commandUndoButton.disabled = true;
+  commandUndoButton.title = '恢复上一条命令执行前的完整练习，包括所有身份和共享远程';
+  commandUndoButton.setAttribute('aria-describedby', 'command-undo-info command-undo-hint');
+  const commandUndoInfo = node('p');
+  commandUndoInfo.id = 'command-undo-info';
+  const commandUndoHint = node('p', 'command-undo-hint', '练习专用 · 最近 100 条命令 · 所有身份按执行顺序撤销，包含查看和失败命令');
+  commandUndoHint.id = 'command-undo-hint';
+  const commandUndoStatus = node('span', 'sr-only');
+  commandUndoStatus.setAttribute('role', 'status');
+  commandUndoBar.append(commandUndoButton, commandUndoInfo, commandUndoHint, commandUndoStatus);
+  terminalContext.append(commandUndoBar);
+  commandUndoButton.addEventListener('click', undoCommand);
 
   const historyCopy = new GitTerminalHistory.View(terminalContext, commandHistory, () => ({
     actor: editorMode,
@@ -234,7 +253,7 @@
 
   function captureTerminalSession() {
     return {
-      history,
+      history: [...history],
       historyIndex,
       draft,
       input: $('command').value,
@@ -292,6 +311,7 @@
     terminalScope.textContent = '当前操作：' + role.terminal + ' · ' + (branch || '分离 HEAD') + '。' + hint;
     $('command').placeholder = editorMode === 'integrator' ? '输入合并命令，如 git fetch origin' : '输入 Git 命令，如 git status';
     historyCopy.update();
+    renderCommandUndo();
     assistant.refresh(false);
   }
 
@@ -329,13 +349,16 @@
   /** 按钮与命令行复用相同执行入口，避免按钮提交和终端提交出现不同语义。 */
   function runRemoteAction(command) {
     const session = remoteSession();
-    if (!session || (session.dirty && !saveRemoteEditor(true))) return;
+    if (!session) return;
+    const snapshot = capturePractice();
+    if (session.dirty && !saveRemoteEditor(true)) return;
     const branch = session.workspace.branch;
     cancelReplay();
     const result = session.workspace.execute(sim, command);
     const changed = Boolean(result.ok || result.fetchCompleted);
     lesson.record(result);
     terminalEntry(command, result.output, result, editorMode, branch);
+    recordCommandUndo(snapshot, command);
     if (result.ok && result.command.name === 'commit') session.message = '';
     if (result.ok && result.conflict) session.selectedFile = session.workspace.pending.unresolved[0];
     render(changed);
@@ -454,39 +477,43 @@
     $('scene-reset-status').textContent = announcement;
   }
 
-  /** 重置会换用新的仓库、验收与终端容器。旧对象留给当前场景的一次撤销。 */
-  function restartScene() {
-    const snapshot = {
-      state: sim.state,
-      lesson,
-      editorMode,
-      selectedFile,
-      selectedCommit,
+  /** 在自动保存草稿之前复制完整练习；保留 Map/Set 数据，避免后续命令污染历史快照。 */
+  function capturePractice() {
+    return {
+      ...structuredClone({
+        state: sim.state,
+        lesson,
+        editorMode,
+        selectedFile,
+        selectedCommit,
+        dirty,
+        localBuffer: localEditorText(),
+        remoteSessions
+      }),
       commitOpen: $('commit-detail').open,
-      dirty,
-      localBuffer: localEditorText(),
-      remoteSessions,
       newFileOpen: !$('new-file-form').hidden,
       newPath: $('new-path').value,
-      commandSessions,
+      commandSessions: new Map([...commandSessions].map(([actor, session]) => [actor, {
+        ...session, history: [...session.history], entries: [...session.entries]
+      }])),
       terminal: captureTerminalSession(),
-      commandEntries: commandHistory.entries,
+      commandEntries: [...commandHistory.entries],
+      fileMessage: $('file-message').textContent,
+      fileError: $('file-message').classList.contains('error'),
       replayResult: replayController.lastResult,
       explanationTitle: $('explanation-title').textContent,
       explanation: $('explanation').textContent,
       flow: [...$('flow').childNodes]
     };
-    loadScene(sim.scene);
-    setResetUndo(snapshot, '场景已重置。可以撤销本次重置。');
   }
 
-  /** 直接恢复虚拟练习状态，包含未提交改动、暂停的操作和各身份的草稿。 */
-  function undoRestart() {
-    if (!resetUndo) return;
-    const snapshot = resetUndo;
+  /** 快照消费后才重新成为活动对象；恢复原型，让验收和各辅助仓库继续使用原有方法。 */
+  function restorePractice(snapshot) {
     replayController.reset();
     sim.state = snapshot.state;
     ({ lesson, editorMode, selectedFile, selectedCommit, dirty, localBuffer, remoteSessions, commandSessions } = snapshot);
+    Object.setPrototypeOf(lesson, GitLessons.Practice.prototype);
+    for (const session of remoteSessions.values()) Object.setPrototypeOf(session.workspace, RemoteWorkspace.prototype);
     if (editorMode === 'local') $('file-editor').value = localBuffer;
     $('commit-detail').open = snapshot.commitOpen;
     $('commit-summary').textContent = '选择一个提交，查看它的文件快照';
@@ -500,14 +527,54 @@
     $('explanation').textContent = snapshot.explanation;
     $('flow').replaceChildren(...snapshot.flow);
     replayController.setResult(snapshot.replayResult);
-    message();
+    message(snapshot.fileMessage, snapshot.fileError);
     render();
+  }
+
+  function renderCommandUndo() {
+    const last = commandUndos.at(-1);
+    commandUndoButton.disabled = !last;
+    commandUndoInfo.textContent = last
+      ? '下一步撤销：' + roles[last.actor].button + ' · ' + last.command + '（剩余 ' + commandUndos.length + ' 步）'
+      : '暂无可撤销的命令';
+    commandUndoInfo.title = commandUndoInfo.textContent;
+  }
+
+  /** 所有执行入口共用全局时间顺序，才能一并恢复 push、fetch 与跨身份共享的提交编号。 */
+  function recordCommandUndo(snapshot, command) {
+    commandUndos.push({ snapshot, command, actor: snapshot.editorMode });
+    if (commandUndos.length > commandUndoLimit) commandUndos.shift();
+    commandUndoStatus.textContent = '';
+  }
+
+  function undoCommand() {
+    const entry = commandUndos.pop();
+    if (!entry) return;
+    restorePractice(entry.snapshot);
+    commandUndoStatus.textContent = '已撤销' + roles[entry.actor].button + '的 ' + entry.command + '，恢复执行前的练习。';
+    $('command').focus({ preventScroll: true });
+  }
+
+  /** 重置另存当前命令撤销栈；恢复重置时可继续撤销原来那一轮的命令。 */
+  function restartScene() {
+    const snapshot = { practice: capturePractice(), commandUndos };
+    loadScene(sim.scene);
+    setResetUndo(snapshot, '场景已重置。可以撤销本次重置。');
+  }
+
+  function undoRestart() {
+    if (!resetUndo) return;
+    const snapshot = resetUndo;
+    commandUndos = snapshot.commandUndos;
+    restorePractice(snapshot.practice);
     setResetUndo(null, '已恢复重置前的练习。');
     $('restart').focus({ preventScroll: true });
   }
 
   function loadScene(scene) {
     setResetUndo(null);
+    commandUndos = [];
+    commandUndoStatus.textContent = '';
     const previousRoute = lesson.scene === scene ? lesson.route : undefined;
     replayController.reset();
     sim.loadScene(scene);
@@ -895,6 +962,7 @@
     cancelReplay();
     const input = $('command').value.trim();
     if (!input) return;
+    const snapshot = capturePractice();
     const remote = editorMode !== 'local';
     const session = remote ? remoteSession() : null;
     if ((remote ? session?.dirty : dirty) && !saveEditor(true)) return;
@@ -914,6 +982,7 @@
       showCommit(session.workspace.commits[result.commitId], false);
     }
     terminalEntry(input, result.output, result, editorMode, branch);
+    recordCommandUndo(snapshot, input);
     if (remote && result.ok && result.conflict) session.selectedFile = session.workspace.pending.unresolved[0];
     $('command').value = '';
     message();
@@ -1139,6 +1208,9 @@
   // 页面进入往返缓存时也释放旧命令和撤销快照，避免恢复页面时找回上一轮数据。
   window.addEventListener('pagehide', () => {
     setResetUndo(null);
+    commandUndos = [];
+    commandUndoStatus.textContent = '';
+    renderCommandUndo();
     clearCommandHistory();
   });
 
