@@ -66,9 +66,9 @@ function fixture(copy) {
   return { parent, history, context, view };
 }
 
-test('界面只有一个复制按钮，跟随身份只复制当前窗口的全部记录', async () => {
+test('单角色按钮跟随身份，只复制当前窗口的全部记录', async () => {
   const copied = [], f = fixture(async text => copied.push(text));
-  assert.equal(f.view.button.disabled, true); assert.equal(f.view.root.children.length, 2);
+  assert.equal(f.view.button.disabled, true); assert.equal(f.view.allButton.disabled, true);
   f.history.record(entry()); f.history.record(entry({ actor: 'remote', command: 'git fetch origin' })); f.view.update();
   assert.equal(f.view.button.textContent, '复制历史（1）'); assert.equal(f.view.button.disabled, false);
   await f.view.button.events.click(); assert.match(copied[0], /我的本地/); assert.ok(!copied[0].includes('git fetch'));
@@ -85,6 +85,33 @@ test('界面只有一个复制按钮，跟随身份只复制当前窗口的全�
   assert.doesNotMatch(copied[2], /\$ git (?:fetch|status)/);
   f.history.clear(); f.view.reset(); assert.equal(f.view.button.disabled, true); assert.equal(f.view.feedback.textContent, '');
   await f.view.copyHistory(); assert.equal(copied.length, 3);
+});
+
+test('全部角色按按钮顺序分组，保留组内原序、全局编号、失败与平台操作', async () => {
+  const copied = [], f = fixture(async text => copied.push(text));
+  f.history.record(entry({ actor: 'integrator', command: 'PR #1 · 合并 PR', output: '还有未解决讨论',
+    result: { ok: false, command: { name: 'pr', action: 'merge' } } }));
+  f.history.record(entry({ command: 'git branch feature-order' }));
+  f.view.update();
+  f.context.actor = 'remote'; f.view.update();
+  assert.equal(f.view.button.disabled, true);
+  assert.equal(f.view.allButton.textContent, '复制全部角色（2）');
+  assert.equal(f.view.allButton.disabled, false);
+  await f.view.allButton.events.click();
+  assert.match(copied[0], /【我的本地】[\s\S]*【协作者本地】（0 条命令）\n\n暂无已执行命令。[\s\S]*【合并负责人】/);
+  f.history.record(entry({ actor: 'remote', command: 'git fetch origin' }));
+  f.history.record(entry({ command: 'git switch feature-order' }));
+  f.view.update();
+  await f.view.allButton.events.click();
+  const all = copied[1];
+  assert.match(all, /复制范围：全部角色\n命令数量：4/);
+  assert.deepEqual([...all.matchAll(/^\[(\d+)\]/gm)].map(match => match[1]), ['2', '4', '3', '1']);
+  assert.match(all, /失败\n平台操作：PR #1 · 合并 PR\n还有未解决讨论/);
+  assert.match(f.view.feedback.textContent, /已复制：全部角色，共 4 条命令/);
+  f.history.clear(); f.view.reset();
+  assert.equal(f.view.allButton.disabled, true);
+  await f.view.allButton.events.click();
+  assert.equal(copied.length, 2);
 });
 
 test('复制失败明确提示，切换身份或重置后不会出现上一轮异步成功提示', async () => {

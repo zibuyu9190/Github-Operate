@@ -214,6 +214,7 @@ test('合并负责人获取两人的分支、解决冲突并统一推送，三�
   const editor = page.locator('#file-editor');
   const input = page.locator('#command');
   const history = page.locator('#terminal-history-copy');
+  const allHistory = page.locator('#terminal-history-copy-all');
   const devSync = page.locator('#remote-sync tr').filter({ has: page.getByRole('rowheader', { name: 'dev', exact: true }) });
   const tips = () => devSync.locator('td').allTextContents();
   await command(page, 'git switch dev');
@@ -245,6 +246,7 @@ test('合并负责人获取两人的分支、解决冲突并统一推送，三�
   const orderSync = page.locator('#remote-sync tr').filter({ has: page.getByRole('rowheader', { name: 'feature-order', exact: true }) });
   assert.deepEqual(await orderSync.locator('td').allTextContents(), ['C3', '尚未获取未同步']);
   assert.equal(await history.isDisabled(), true);
+  assert.equal(await allHistory.isEnabled(), true);
   assert.equal(await input.inputValue(), '');
   await command(page, 'git fetch origin');
   await command(page, 'git switch dev');
@@ -275,6 +277,13 @@ test('合并负责人获取两人的分支、解决冲突并统一推送，三�
   assert.match(copied, /复制范围：合并负责人/);
   assert.match(copied, /命令数量：8/);
   assert.doesNotMatch(copied, /订单开发|购物车开发/);
+  await allHistory.click();
+  await page.waitForFunction(() => window.copiedHistory?.includes('复制范围：全部角色'));
+  const all = await page.evaluate(() => window.copiedHistory);
+  assert.match(all, /命令数量：20/);
+  assert.match(all, /【我的本地】[\s\S]*订单开发[\s\S]*【协作者本地】[\s\S]*购物车开发[\s\S]*【合并负责人】[\s\S]*git merge --continue/);
+  assert.match(all, /待解决冲突/);
+  assert.doesNotMatch(all, /待执行命令/);
 
   await page.locator('button[aria-controls="repository-browser"]').click();
   assert.match(await page.locator('#repository-browser .repo-badge').textContent(), /合并负责人视角/);
