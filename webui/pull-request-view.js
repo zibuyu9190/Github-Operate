@@ -22,8 +22,9 @@
   };
   const names = root.GitSimulator.ACTORS;
   const actorName = actor => names[actor]?.button || '平台';
-  const stateName = request => request.status === 'merged' ? '已合并' : request.status === 'closed' ? '已关闭' : request.draft ? '草稿' : '等待审核';
+  const stateName = request => request.status === 'merged' ? '已合并' : request.status === 'closed' ? '已关闭' : request.draft ? '草稿' : '开放';
   const checkName = value => ({ success: '通过', failure: '失败', pending: '等待结果' })[value] || value;
+  const lineName = (side, number) => (side === 'old' ? '旧行 ' : '新行 ') + number;
 
   class View {
     constructor({ platform, readActor, readBranch, switchActor, onAction, beforeOpen, onCommand, onUndo, canUndo, readUndo }) {
@@ -53,6 +54,7 @@
       const settings = make('div', 'pr-settings');
       settings.append(label('保护 main / dev：禁止直接推送，必须通过 PR', this.protection), this.protectionNote);
       const guide = make('p', 'pr-guide', '推送功能分支 → 创建 PR → 查看差异和讨论 → 其他身份审核 → 模拟检查 → 负责人合并。平台合并只更新远程，各本地仓库仍须 fetch / pull。');
+      this.guide = guide;
       const layout = make('div', 'pr-layout'), sidebar = make('aside', 'pr-sidebar');
       this.filter = input('select', 'pr-filter');
       options(this.filter, [['open', '开放 PR'], ['merged', '已合并'], ['closed', '已关闭'], ['all', '全部 PR']], 'open');
@@ -183,12 +185,12 @@
       this.title.value = this.compose.title || ''; this.body.value = this.compose.body || ''; this.draft.checked = Boolean(this.compose.draft);
       this.form.hidden = !this.creating;
       this.detail.hidden = this.creating;
+      this.guide.hidden = !this.creating && data.requests.some(item => item.id === this.selected);
       if (this.creating) return;
       const request = data.requests.find(item => item.id === this.selected);
       this.detail.replaceChildren();
       if (!request) {
-        this.detail.append(make('h3', '', '从一次真实的代码评审开始'), make('p', '', '先在功能分支编辑、提交并 push，再点击“创建 PR”。准备好后，切换其他身份审核。'),
-          make('p', 'pr-muted', '普通命令练习默认不保护分支。需要模拟团队流程时，由合并负责人勾选上方保护开关。'));
+        this.detail.append(make('h3', '', '选择或创建 PR'), make('p', '', '推送功能分支后即可创建 PR。'));
         return;
       }
       this.renderRequest(request, actor);
@@ -196,25 +198,176 @@
 
     renderRequest(request, actor) {
       const view = this.platform.inspect(request);
-      const title = make('h3', '', '#' + request.id + ' ' + request.title); title.id = 'pr-request-title';
-      this.detail.append(title, make('p', 'pr-meta', stateName(request) + ' · ' + actorName(request.author) + ' · ' + request.source + ' → ' + request.target + ' · ' + request.head + ' / ' + request.base));
+      const title = make('h3', '', request.title + ' #' + request.id); title.id = 'pr-request-title';
+      const meta = make('p', 'pr-meta');
+      meta.append(make('span', 'pr-status ' + (request.draft ? 'draft' : request.status), stateName(request)),
+        make('span', '', actor === request.author ? '你发起' : actorName(request.author) + ' 发起'),
+        make('code', 'pr-ref', request.source), make('span', '', '→'), make('code', 'pr-ref', request.target));
+      this.detail.append(title, meta);
       const tabs = make('nav', 'pr-tabs');
-      for (const [key, caption] of [['conversation', '讨论与审核'], ['files', '文件变化（' + view.files.length + '）'], ['commits', '提交（' + view.commits.length + '）']]) {
-        const tab = button(caption, () => { this.tab = key; this.update(); }); tab.setAttribute('aria-pressed', String(this.tab === key)); tabs.append(tab);
+      tabs.setAttribute('aria-label', 'PR 详情');
+      for (const [key, caption] of [['conversation', '对话'], ['commits', '提交（' + view.commits.length + '）'], ['checks', '检查'], ['files', '文件变化（' + view.files.length + '）']]) {
+        const tab = button(caption, () => this.selectTab(key));
+        tab.id = 'pr-tab-' + key;
+        tab.setAttribute('aria-pressed', String(this.tab === key)); tabs.append(tab);
       }
       this.detail.append(tabs);
-      if (this.tab === 'files') {
-        if (!view.mergeBase) { this.detail.append(make('p', '', '来源或目标已删除，无法查看当前差异。')); return; }
-        const diff = make('div', 'pr-diff'); diff.id = 'pr-diff';
-        const remote = this.platform.sim.state.remote, source = remote.commits[request.head];
-        root.GitGraphViewer.renderCommit(diff, source, { commits: remote.commits, remote }, { compareBase: view.mergeBase });
-        this.detail.append(make('p', 'pr-muted', '差异：共同祖先 ' + view.mergeBase + ' → 来源 ' + request.head + '；用于审核本功能引入的修改。'), diff);
-        return;
-      }
+      if (this.tab === 'files') return this.renderFiles(request, actor, view);
+      if (this.tab === 'checks') return this.renderChecks(request, actor);
       if (this.tab === 'commits') {
+        if (!view.commits.length) this.detail.append(make('p', 'pr-muted', '没有可查看的提交。'));
         for (const commit of view.commits) this.detail.append(make('p', 'pr-commit', commit.id + ' · ' + commit.message));
         return;
       }
+      this.renderConversation(request, actor, view);
+    }
+
+    /** 切换详情分区时将焦点放回新分区入口，避免重绘后焦点落回整个弹窗。 */
+    selectTab(key) {
+      if (this.tab === key) return;
+      this.tab = key;
+      this.update();
+      document.getElementById('pr-tab-' + key)?.focus({ preventScroll: true });
+      this.dialog.scrollTop = 0;
+    }
+
+    renderFiles(request, actor, view) {
+      if (!view.mergeBase) {
+        this.detail.append(make('p', '', '当前来源或目标快照不可用。'));
+        return;
+      }
+      const mutable = request.status === 'open';
+      if (mutable && actor !== request.author) this.renderReviewForm(request);
+      const diff = make('div', 'pr-diff');
+      diff.id = 'pr-diff';
+      const remote = this.platform.sim.state.remote;
+      const anchors = new Map();
+      const keyFor = ({ path, side, line }) => JSON.stringify([path, side || null, line]);
+      for (const comment of request.comments) {
+        if (!comment.thread || !comment.path || comment.head !== request.head) continue;
+        if (comment.line && (!comment.side || comment.mergeBase !== view.mergeBase)) continue;
+        const key = keyFor(comment);
+        if (!anchors.has(key)) anchors.set(key, []);
+        anchors.get(key).push(comment);
+      }
+      // 草稿按当前差异基线绑定，推送后不会误把旧行意见发表到新行。
+      const discussionAt = (path, side, line) => {
+        const key = keyFor({ path, side, line });
+        const draftKey = JSON.stringify([request.head, view.mergeBase, key]);
+        const panel = make('div', 'pr-inline-slot');
+        for (const comment of anchors.get(key) || []) panel.append(this.renderThread(comment, request, view));
+        return {
+          panel,
+          add: mutable ? this.inlineComposer(panel, { path, side, line }, draftKey) : null
+        };
+      };
+      root.GitGraphViewer.renderCommit(diff, remote.commits[request.head], { commits: remote.commits, remote }, {
+        compareBase: view.mergeBase,
+        decorateFile: (path, section) => {
+          const { add, panel } = discussionAt(path, null, null);
+          const title = make('div', 'pr-file-header');
+          title.append(section.firstElementChild);
+          if (add) title.append(add);
+          section.append(title, panel);
+        },
+        decorateLine: (path, line, row) => {
+          const side = line.kind === 'removed' ? 'old' : 'new';
+          const number = side === 'old' ? line.oldLine : line.newLine;
+          const { add, panel } = discussionAt(path, side, number);
+          if (add) {
+            add.classList.add('pr-line-add');
+            row.children[2].append(add);
+          }
+          if (!add && !panel.childElementCount) return;
+          const commentRow = make('tr', 'pr-inline-row');
+          const cell = make('td');
+          cell.colSpan = 4;
+          cell.append(panel);
+          commentRow.append(cell);
+          row.parentNode.append(commentRow);
+        }
+      });
+      this.detail.append(diff);
+    }
+
+    renderReviewForm(request) {
+      const panel = make('section', 'pr-review-panel');
+      const form = make('form', 'pr-review-form');
+      form.id = 'pr-review-form';
+      const review = this.fieldDraft('review-body', '整体审核意见');
+      const options = make('fieldset', 'pr-review-options');
+      options.append(make('legend', '', '审核结论'));
+      const decisions = request.draft ? [['comment', '仅评论']] : [['comment', '仅评论'], ['approve', '批准改动'], ['changes', '要求修改']];
+      const selected = decisions.some(([decision]) => decision === this.drafts['review-decision'])
+        ? this.drafts['review-decision'] : 'comment';
+      for (const [decision, caption] of decisions) {
+        const choice = input('input', 'pr-review-' + decision);
+        choice.type = 'radio'; choice.name = 'decision'; choice.value = decision; choice.checked = decision === selected;
+        choice.addEventListener('change', () => { this.drafts['review-decision'] = choice.value; });
+        const option = make('label', 'pr-review-choice');
+        option.append(choice, make('span', '', caption));
+        options.append(option);
+      }
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        const decision = form.elements.decision.value;
+        const result = this.act('review', { decision, body: review.field.value }, decisions.find(([key]) => key === decision)[1]);
+        if (result.ok) {
+          for (const key of ['review-body', 'review-decision', 'review-open']) delete this.drafts[key];
+          this.selectTab('conversation');
+        }
+      });
+      const submit = make('button', 'button primary small', '提交审核');
+      submit.type = 'submit';
+      const toggle = button('审核改动', () => {
+        form.hidden = !form.hidden;
+        this.drafts['review-open'] = !form.hidden;
+        toggle.setAttribute('aria-expanded', String(!form.hidden));
+        if (!form.hidden) review.field.focus();
+      }, 'button primary small');
+      toggle.id = 'pr-start-review';
+      form.hidden = !this.drafts['review-open'];
+      toggle.setAttribute('aria-expanded', String(!form.hidden));
+      toggle.setAttribute('aria-controls', form.id);
+      form.append(review.group, options, submit);
+      panel.append(toggle, form);
+      this.detail.append(panel);
+    }
+
+    /** 差异讨论在原位置录入。草稿只在对应身份、PR 和差异版本下恢复。 */
+    inlineComposer(panel, location, draftKey) {
+      const caption = location.line ? lineName(location.side, location.line) : '文件';
+      const actionLabel = '评论 ' + location.path + ' · ' + caption;
+      const add = button(location.line ? '+' : '评论文件', () => {
+        this.detail.querySelector('.pr-inline-form')?.remove();
+        this.drafts['inline-open'] = draftKey;
+        showForm().focus();
+      });
+      add.setAttribute('aria-label', actionLabel);
+      const showForm = () => {
+        const form = make('div', 'pr-inline-form');
+        const comment = this.fieldDraft('inline-comment', actionLabel, 2000, draftKey);
+        form.append(comment.group, button('提交讨论', () => {
+          const result = this.act('comment', { ...location, body: comment.field.value, thread: true }, '新增审核讨论');
+          if (result.ok) {
+            delete this.drafts[draftKey];
+            delete this.drafts['inline-open'];
+            this.update();
+            [...this.detail.querySelectorAll('button[aria-label]')].find(item => item.getAttribute('aria-label') === actionLabel)?.focus({ preventScroll: true });
+          }
+        }), button('取消', () => {
+          delete this.drafts['inline-open'];
+          form.remove();
+          add.focus();
+        }));
+        panel.append(form);
+        return comment.field;
+      };
+      if (this.drafts['inline-open'] === draftKey) showForm();
+      return add;
+    }
+
+    renderConversation(request, actor, view) {
       this.detail.append(make('p', 'pr-description', request.body || '未填写说明。'));
       const mutable = request.status === 'open', owner = actor === request.author || actor === 'integrator';
       const actions = make('div', 'pr-actions');
@@ -241,14 +394,13 @@
           actions.append(button('删除远程来源分支', () => this.act('delete-source', {}, '清理远程分支')));
         }
       }
-      this.detail.append(actions);
-      this.renderReview(request, actor, view);
-      this.renderChecks(request);
+      if (actions.childElementCount) this.detail.append(actions);
+      this.renderDiscussion(request, view);
       if (mutable) this.renderMerge(request, actor);
       this.renderTimeline(request);
     }
 
-    renderReview(request, actor, view) {
+    renderDiscussion(request, view) {
       const section = make('section', 'pr-card');
       section.append(make('h4', '', '审核与讨论'));
       const mutable = request.status === 'open', latest = new Map();
@@ -262,101 +414,103 @@
       for (const review of request.reviews.filter(item => item.decision === 'comment')) {
         section.append(make('p', 'pr-description pr-review-comment', actorName(review.actor) + ' · 仅评论 · ' + review.head + '：' + review.body));
       }
-      if (mutable) {
-        const review = this.fieldDraft('review-body', '审核意见');
-        section.append(review.group);
-        const actions = make('div', 'pr-actions');
-        for (const [decision, caption] of [['approve', '批准改动'], ['changes', '要求修改'], ['comment', '仅评论']]) {
-          const action = button(caption, () => {
-            const result = this.act('review', { decision, body: review.field.value }, caption);
-            if (result.ok) { this.drafts['review-body'] = ''; this.update(); }
-          });
-          action.id = 'pr-review-' + decision; action.disabled = decision !== 'comment' && (actor === request.author || request.draft);
-          actions.append(action);
-        }
-        section.append(actions, make('p', 'pr-muted', '作者不能自批。新推送使旧批准失效；“要求修改”须由原审核人重新批准。'));
-      }
-      for (const comment of request.comments.filter(item => item.thread)) {
-        const thread = make('div', 'pr-thread');
-        thread.append(make('strong', '', '#' + comment.id + ' ' + actorName(comment.actor) + ' · ' + (comment.path || '整体讨论') + (comment.line ? ':' + comment.line : '') +
-          (comment.head !== request.head ? ' · 旧版本 ' + comment.head : '') + (comment.resolved ? ' · 已解决' : ' · 待解决')), make('p', '', comment.body));
-        for (const reply of comment.replies || []) thread.append(make('p', '', actorName(reply.actor) + '：' + reply.body));
-        if (mutable) {
-          const reply = this.fieldDraft('reply-' + comment.id, '回复讨论');
-          thread.append(reply.group, button('回复 #' + comment.id, () => {
-            const result = this.act('reply', { comment: comment.id, body: reply.field.value }, '回复讨论');
-            if (result.ok) { this.drafts['reply-' + comment.id] = ''; this.update(); }
-          }), button(comment.resolved ? '重新打开讨论' : '解决讨论', () => this.act('resolve', { comment: comment.id, resolved: !comment.resolved }, '更新讨论状态')));
-        }
-        section.append(thread);
-      }
+      for (const comment of request.comments.filter(item => item.thread)) section.append(this.renderThread(comment, request, view));
       this.detail.append(section);
       if (!mutable) return;
-      const comment = this.fieldDraft('comment-body', '新增讨论');
-      const file = input('select', 'pr-comment-path'), line = input('input', 'pr-comment-line');
-      options(file, [['', '整体讨论'], ...view.files.map(path => [path, path])], this.drafts['comment-path']);
-      line.type = 'number'; line.min = '1'; line.value = this.drafts['comment-line'] || '';
-      // 失效文件回退到整体讨论时同步清理旧位置，避免残留行号使下一次讨论无故失败。
-      const syncPosition = () => {
-        this.drafts['comment-path'] = file.value; line.disabled = !file.value;
-        if (line.disabled) { line.value = ''; delete this.drafts['comment-line']; }
-      };
-      syncPosition(); file.addEventListener('change', syncPosition);
-      line.addEventListener('input', () => { this.drafts['comment-line'] = line.value; });
-      section.append(comment.group, label('文件位置（可选）', file), label('新 / 旧文件行号（可选）', line), button('发起需解决的讨论', () => {
-        const result = this.act('comment', { body: comment.field.value, path: file.value, line: line.value, thread: true }, '新增审核讨论');
+      const comment = this.fieldDraft('comment-body', '添加评论');
+      section.append(comment.group, button('发表评论', () => {
+        const result = this.act('review', { body: comment.field.value, decision: 'comment' }, '发表评论');
         if (result.ok) {
-          for (const key of ['comment-body', 'comment-path', 'comment-line']) delete this.drafts[key];
+          delete this.drafts['comment-body'];
           this.update();
         }
       }));
     }
 
-    renderChecks(request) {
+    renderThread(comment, request, view) {
+      const thread = make('div', 'pr-thread');
+      const line = comment.side ? ' · ' + lineName(comment.side, comment.line) : comment.line ? ' · 第 ' + comment.line + ' 行' : '';
+      const old = comment.head !== request.head || (comment.mergeBase && comment.mergeBase !== view.mergeBase);
+      thread.append(make('strong', '', '#' + comment.id + ' ' + actorName(comment.actor) + ' · ' + (comment.path || '整体讨论') + line +
+        (old ? ' · 旧版本 ' + comment.head : '') + (comment.resolved ? ' · 已解决' : ' · 待解决')), make('p', '', comment.body));
+      for (const reply of comment.replies || []) thread.append(make('p', '', actorName(reply.actor) + '：' + reply.body));
+      if (request.status === 'open') {
+        const reply = this.fieldDraft('reply-' + comment.id, '回复讨论');
+        thread.append(reply.group, button('回复 #' + comment.id, () => {
+          const result = this.act('reply', { comment: comment.id, body: reply.field.value }, '回复讨论');
+          if (result.ok) { delete this.drafts['reply-' + comment.id]; this.update(); }
+        }), button(comment.resolved ? '重新打开讨论' : '解决讨论', () => this.act('resolve', { comment: comment.id, resolved: !comment.resolved }, '更新讨论状态')));
+      }
+      return thread;
+    }
+
+    renderChecks(request, actor) {
       const section = make('section', 'pr-card');
-      section.append(make('h4', '', '检查 · 模拟 CI 控制台'), make('p', 'pr-muted', '不会执行真实构建、单元测试或网络 CI。自动检查虚拟合并与冲突标记；模拟业务结果用于练习门禁。'));
+      section.append(make('h4', '', '检查结果'));
       const check = request.checks;
-      section.append(make('p', 'pr-check-state', check
-        ? '检查 #' + check.token + ' · 版本 ' + check.head + ' + ' + check.base + ' ｜ 合并与标记：' + checkName(check.structure) + ' ｜ 模拟业务测试：' + checkName(check.business) + (check.detail ? ' · ' + check.detail : '') + (check.report ? ' · ' + check.report : '')
-        : '尚未检查最新版本；来源或目标更新后需要重新运行。'));
+      if (check) {
+        section.append(make('p', 'pr-muted', '检查 #' + check.token + ' · 版本 ' + check.head + ' + ' + check.base));
+        const rows = make('ul', 'pr-check-list');
+        for (const [caption, state, detail] of [['合并与冲突标记', check.structure, check.detail], ['模拟业务测试', check.business, check.report]]) {
+          const row = make('li', 'pr-check-state');
+          row.append(make('strong', '', caption), make('span', 'pr-check-badge ' + state, checkName(state)));
+          if (detail) row.append(make('p', '', detail));
+          rows.append(row);
+        }
+        section.append(rows);
+      } else {
+        section.append(make('p', 'pr-check-state', '当前版本尚无检查结果。'));
+      }
       this.detail.append(section);
-      if (request.status !== 'open') return;
+      if (request.status !== 'open' || actor !== 'integrator') return;
+      const controls = make('section', 'pr-card');
+      controls.append(make('h4', '', '实验室 · 模拟 CI'), make('p', 'pr-muted', '在这里录入练习用的业务测试结果。'));
       const run = button('运行模拟检查', () => this.act('checks', {}, '运行模拟检查')); run.id = 'pr-run-checks'; run.disabled = request.draft;
-      section.append(run);
+      controls.append(run);
       if (check?.business === 'pending') {
         // 报告草稿绑定具体运行，其他身份重跑或版本更新后不能把旧记录带到新检查。
         const reportKey = 'check-report-' + check.token;
         const report = this.fieldDraft('check-report', '模拟测试记录（必填，例如检查场景及预期结果）', 2000, reportKey);
-        section.append(report.group);
+        controls.append(report.group);
         for (const [outcome, caption] of [['success', '模拟测试通过'], ['failure', '模拟测试失败']]) {
           const complete = button(caption, () => {
             const result = this.act('check-result', { token: check.token, outcome, report: report.field.value }, caption);
             if (result.ok) { delete this.drafts[reportKey]; this.update(); }
           });
-          complete.id = 'pr-check-' + outcome; section.append(complete);
+          complete.id = 'pr-check-' + outcome; controls.append(complete);
         }
       }
+      this.detail.append(controls);
     }
 
     renderMerge(request, actor) {
       const section = make('section', 'pr-card');
-      section.append(make('h4', '', '合并门禁'));
-      const strategy = input('select', 'pr-merge-strategy');
-      options(strategy, [['merge', '创建合并提交（--no-ff）'], ['squash', '压缩为一个提交'], ['rebase', '变基合并（重写普通提交）']], this.drafts.strategy || 'merge');
-      strategy.addEventListener('change', () => { this.drafts.strategy = strategy.value; this.update(); });
-      const status = this.platform.eligibility(request, actor, strategy.value);
+      section.append(make('h4', '', '合并状态'));
+      const managing = actor === 'integrator';
+      const status = this.platform.eligibility(request, actor, managing ? this.drafts.strategy : undefined);
       const reasons = make('ul', 'pr-gates'); reasons.id = 'pr-gates';
       for (const reason of status.reasons) reasons.append(make('li', '', reason));
-      section.append(make('p', '', '有效批准：' + status.approvals.length + ' / 1'), reasons, label('合并方式', strategy));
+      section.append(make('p', 'pr-check-state', '有效批准 ' + status.approvals.length + ' / 1'), reasons);
+      const checks = request.checks;
+      const checkStatus = checks ? '模拟业务测试 · ' + checkName(checks.business) : '当前版本尚无检查结果';
+      section.append(make('p', 'pr-check-state', checkStatus), button('查看检查', () => this.selectTab('checks')));
       if (!status.reasons.length) section.append(make('p', 'pr-success', '审核、讨论、同步和模拟检查均满足条件。'));
-      const merge = button('合并 PR', () => this.act('merge', { strategy: strategy.value }, '合并 PR'), 'button primary');
-      merge.id = 'pr-merge'; merge.disabled = !status.canMerge; section.append(merge);
+      if (managing) {
+        const strategy = input('select', 'pr-merge-strategy');
+        options(strategy, [['merge', '创建合并提交（--no-ff）'], ['squash', '压缩为一个提交'], ['rebase', '变基合并（重写普通提交）']], this.drafts.strategy || 'merge');
+        strategy.addEventListener('change', () => { this.drafts.strategy = strategy.value; this.update(); });
+        const merge = button('合并 PR', () => this.act('merge', { strategy: strategy.value }, '合并 PR'), 'button primary');
+        merge.id = 'pr-merge'; merge.disabled = !status.canMerge;
+        section.append(label('合并方式', strategy), merge);
+      }
+      this.detail.append(section);
+      if (actor !== request.author) return;
       const guide = make('details', 'pr-sync-guide'); guide.append(make('summary', '', '需要同步功能分支或处理冲突？'));
       guide.append(make('p', 'pr-muted', '回到作者仓库，在功能分支同步目标。已发布的分支建议 merge；解决冲突后 add、commit 再 push。下列按钮只填命令。'));
       for (const command of ['git fetch origin', 'git switch ' + root.GitCommandAssist.quote(request.source), 'git merge ' + root.GitCommandAssist.quote('origin/' + request.target), 'git push']) {
         guide.append(button(command, () => { this.dialog.close(); this.onCommand(command, request.author); }));
       }
-      section.append(guide); this.detail.append(section);
+      section.append(guide);
     }
 
     renderTimeline(request) {

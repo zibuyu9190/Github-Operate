@@ -154,8 +154,17 @@ test('目标前进使检查过期并要求同步功能分支，精确版本校�
 
 test('新一轮检查拒绝旧运行的乱序结果；失败、等待和空报告不能伪造通过', () => {
   const f = fixture(); f.feature(); const id = f.create();
+  const initial = f.sim.snapshot();
+  f.act('checks', { id }, 'local', false);
+  f.act('checks', { id }, 'remote', false);
+  assert.deepEqual(f.sim.snapshot(), initial);
   f.act('checks', { id }); const stale = f.platform.request(id).checks.token;
   f.act('checks', { id }); const token = f.platform.request(id).checks.token;
+  const pending = f.sim.snapshot();
+  for (const actor of ['local', 'remote']) {
+    f.act('check-result', { id, token, outcome: 'success', report: '必须由负责人录入' }, actor, false);
+  }
+  assert.deepEqual(f.sim.snapshot(), pending);
   f.act('check-result', { id, token: stale, outcome: 'success', report: '旧结果' }, 'integrator', false);
   f.act('check-result', { id, token, outcome: 'success', report: '' }, 'integrator', false);
   f.act('check-result', { id, token, outcome: 'failure', report: '订单测试失败' });
@@ -187,12 +196,21 @@ test('文件行讨论、回复与解决状态参与门禁；旧版本讨论仍�
     f.act('comment', { id, body: '位置无效', thread: true, ...location }, 'remote', false);
     assert.deepEqual(f.sim.snapshot(), before);
   }
-  f.act('comment', { id, body: '确认订单边界', path: 'order.txt', line: 1, thread: true }, 'remote');
-  f.act('reply', { id, comment: 1, body: '已经验证' }, 'local');
-  f.act('merge', { id }, 'integrator', false);
+  const location = { id, path: 'order.txt', line: 1, body: '核对新文件第一行', thread: true };
+  const original = f.sim.snapshot();
+  f.act('comment', { ...location, side: 'old' }, 'remote', false);
+  assert.deepEqual(f.sim.snapshot(), original);
+  f.act('comment', { ...location, side: 'new' }, 'remote');
+  const anchored = f.platform.request(id).comments.at(-1);
+  assert.equal(anchored.side, 'new');
+  assert.equal(anchored.mergeBase, 'C2');
   f.act('resolve', { id, comment: 1, resolved: true }, 'local');
+  f.act('comment', { id, body: '确认订单边界', path: 'order.txt', line: 1, thread: true }, 'remote');
+  f.act('reply', { id, comment: 2, body: '已经验证' }, 'local');
+  f.act('merge', { id }, 'integrator', false);
+  f.act('resolve', { id, comment: 2, resolved: true }, 'local');
   assert.equal(f.platform.eligibility(f.platform.request(id), 'integrator').canMerge, true);
-  f.act('resolve', { id, comment: 1, resolved: false }, 'remote');
+  f.act('resolve', { id, comment: 2, resolved: false }, 'remote');
   f.act('merge', { id }, 'integrator', false);
 });
 

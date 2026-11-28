@@ -25,10 +25,18 @@
 .pr-main { min-width: 0; padding: 18px; }
 .pr-detail h3, .pr-compose h3 { margin: 0 0 10px; overflow-wrap: anywhere; }
 .pr-detail h4 { margin: 0 0 10px; font-size: 14px; }
-.pr-meta { color: #52627b; font: 12px/1.7 var(--mono, monospace); overflow-wrap: anywhere; }
+.pr-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; color: #52627b; font-size: 12px; overflow-wrap: anywhere; }
+.pr-ref { padding: 2px 7px; border-radius: 4px; background: #e8eff8; color: #254269; }
+.pr-status, .pr-check-badge { display: inline-block; padding: 2px 8px; border-radius: 6px; background: #eef2f7; color: #435269; font-weight: 650; }
+.pr-status.open, .pr-check-badge.success { background: #dcfce7; color: #166534; }
+.pr-status.merged { background: #ede9fe; color: #5b21b6; }
+.pr-status.closed, .pr-check-badge.failure { background: #ffe4e6; color: #9f1239; }
+.pr-check-badge.pending { background: #fef3c7; color: #854d0e; }
 .pr-description, .pr-thread p, .pr-timeline p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.7; }
 .pr-tabs, .pr-actions, .pr-form-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
-.pr-tabs button[aria-pressed="true"] { border-color: #10b981; background: #ecfdf5; }
+.pr-tabs { gap: 2px 6px; border-bottom: 1px solid #dbe3ec; }
+.pr-tabs .button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; box-shadow: none; }
+.pr-tabs .button[aria-pressed="true"] { border-bottom-color: #047857; color: #065f46; }
 .pr-card, .pr-edit, .pr-timeline { margin-top: 16px; padding: 14px; border: 1px solid #dbe3ec; border-radius: 10px; background: white; }
 .pr-field { display: grid; gap: 5px; margin: 8px 0; font-size: 12px; font-weight: 600; }
 .pr-field input:not([type="checkbox"]), .pr-field textarea, .pr-field select, .pr-sidebar select { width: 100%; min-width: 0; border: 1px solid #b5c3d5; border-radius: 6px; padding: 8px; background: white; color: #172338; font: inherit; font-size: 13px; }
@@ -40,10 +48,31 @@
 .pr-gates { padding-left: 20px; font-size: 12px; line-height: 1.8; color: #92400e; }
 .pr-success { color: #047857; font-size: 13px; line-height: 1.7; }
 .pr-check-state, .pr-commit, .pr-review-state { font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.pr-check-list { display: grid; gap: 12px; padding: 0; margin: 0; list-style: none; }
+.pr-check-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.pr-check-list p { flex-basis: 100%; margin: 0; white-space: pre-wrap; }
+.pr-card > button + button { margin-left: 6px; }
 .pr-sync-guide { margin-top: 14px; }
 .pr-sync-guide summary, .pr-edit summary { cursor: pointer; font-size: 13px; }
 .pr-sync-guide button { margin: 3px; font-family: var(--mono, monospace); }
 .pr-diff { min-width: 0; }
+.pr-review-panel { display: grid; justify-items: end; gap: 8px; margin-top: 14px; }
+.pr-review-form { width: min(100%, 450px); padding: 8px 12px; border: 1px solid #dbe3ec; border-radius: 8px; background: white; }
+.pr-review-options { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 8px 0 14px; padding: 0; border: 0; font-size: 12px; }
+.pr-review-options legend { margin-bottom: 6px; font-weight: 650; }
+.pr-review-choice { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+.pr-review-choice input { margin: 0; accent-color: #047857; }
+.pr-file-header { display: flex; align-items: center; gap: 8px; padding-right: 8px; border-bottom: 1px solid #dbe3ec; background: #f0f5fa; }
+.pr-file-header .commit-change-title { flex: 1; min-width: 0; border: 0; background: transparent; }
+.pr-file-header .button { flex-shrink: 0; font-size: 11px; padding: 3px 7px; }
+.pr-inline-row:not(:has(.pr-inline-slot > *)) { display: none; }
+.pr-inline-slot > * { margin: 8px; }
+.pr-inline-form { padding: 4px 10px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: white; }
+.pr-inline-form .button + .button { margin-left: 6px; }
+.commit-diff-row .button.pr-line-add { padding: 0; width: 17px; min-height: 17px; margin-left: 3px; border: 0; border-radius: 4px; background: #dcefe9; color: #065f46; font: 700 13px/17px var(--mono, monospace); vertical-align: baseline; }
+@media (hover: hover) {
+  .commit-diff-row:not(:hover) .pr-line-add:not(:focus) { opacity: 0; }
+}
 .pr-dialog :focus-visible { outline: 2px solid #10b981; outline-offset: 3px; }
 @media (max-width: 640px) {
   .pr-dialog { width: 97vw; max-width: 97vw; max-height: 96dvh; }

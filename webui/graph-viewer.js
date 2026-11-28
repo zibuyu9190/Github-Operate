@@ -76,8 +76,8 @@
   }
 
   class GraphViewer {
-    /** 默认比较真实第一父提交；PR 可指定共同祖先作为比较基线，不改写来源提交的父子关系。 */
-    static renderCommit(container, commit, state, { compareBase } = {}) {
+    /** 默认比较第一父提交。PR 可选用共同祖先，并在已渲染的差异行上提供讨论入口。 */
+    static renderCommit(container, commit, state, { compareBase, decorateFile, decorateLine } = {}) {
       const make = (tag, className, text) => {
         const item = document.createElement(tag);
         item.className = className;
@@ -121,6 +121,7 @@
           section.append(
             make('strong', 'commit-change-title', (before === undefined ? '新增' : after === undefined ? '删除' : '修改') + ' · ' + path)
           );
+          decorateFile?.(path, section);
           const preview = make('div', 'commit-diff');
           preview.tabIndex = 0;
           preview.setAttribute('aria-label', path + ' 的提交差异');
@@ -161,6 +162,7 @@
                 note.append(cell);
                 body.append(note);
               }
+              decorateLine?.(path, line, row);
             }
           }
           if (!hunks.length) {

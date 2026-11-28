@@ -69,7 +69,7 @@ test('完整 HTTP 服务启动后可执行命令并创建 PR，没有资源错�
   await page.locator('#pr-source').selectOption('feature-http');
   await page.locator('#pr-target').selectOption('dev');
   await page.locator('#pr-create-form').evaluate(form => form.requestSubmit());
-  assert.match(await page.locator('#pr-request-title').textContent(), /#1 HTTP 服务上的 PR/);
+  assert.match(await page.locator('#pr-request-title').textContent(), /HTTP 服务上的 PR #1/);
 });
 
 for (const missing of [

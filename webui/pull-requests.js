@@ -96,7 +96,6 @@
       const view = this.inspect(request), reasons = [...view.reasons];
       if (request.status !== 'open') reasons.push('PR 已关闭或已合并。');
       if (request.draft) reasons.push('草稿 PR 尚未准备好审核。');
-      if (actor !== 'integrator') reasons.push('只有合并负责人可以执行平台合并。');
       if (!view.commits.length) reasons.push('来源没有尚未合入目标的提交。');
       if (view.conflict) reasons.push(view.conflict);
       if (request.base && request.head && !this.repository().isAncestor(request.base, request.head)) {
@@ -117,7 +116,7 @@
       }
       if (!['merge', 'squash', 'rebase'].includes(strategy)) reasons.push('未知合并方式。');
       if (strategy === 'rebase' && view.commits.some(commit => commit.parents.length > 1)) reasons.push('教学版不能重放合并提交，请选择合并提交或压缩合并。');
-      return { ...view, approvals, reasons, canMerge: !reasons.length };
+      return { ...view, approvals, reasons, canMerge: actor === 'integrator' && !reasons.length };
     }
 
     /** 平台操作失败整体回滚；不保存任何身份的文件草稿，也不修改本地引用。 */
@@ -171,6 +170,10 @@
         return '已重新打开 PR #' + request.id;
       }
       if (request.status !== 'open') throw new Error('PR 已关闭或已合并，不能继续此操作。');
+      // 手工录入模拟 CI 是负责人操作，所有参与者可以读取检查状态。
+      if (['checks', 'check-result'].includes(action) && actor !== 'integrator') {
+        throw new Error('只有合并负责人可以运行模拟检查和记录结果。');
+      }
       if (action === 'edit' || action === 'draft' || action === 'close') {
         if (actor !== request.author && actor !== 'integrator') throw new Error('只有作者或合并负责人可以修改 PR 状态。');
         if (action === 'edit') {
@@ -244,14 +247,20 @@
       if (path && !view.files.includes(path)) throw new Error('请选择当前 PR 中发生变化的文件。');
       const hasLine = payload.line !== undefined && payload.line !== null && String(payload.line).trim() !== '';
       const line = hasLine ? Number(payload.line) : null;
+      const side = payload.side ?? null;
       if (hasLine && (!['number', 'string'].includes(typeof payload.line) || !Number.isSafeInteger(line) || line < 1)) throw new Error('行号必须是正整数。');
       if (hasLine && !path) throw new Error('行号需要配合文件路径使用。');
+      if (side !== null && (!hasLine || !['old', 'new'].includes(side))) throw new Error('请选择有效的旧行或新行。');
       if (hasLine) {
         const objects = this.sim.state.remote.commits;
-        const contents = [textAt(objects[request.head]?.tree, path), textAt(objects[view.mergeBase]?.tree, path)];
+        // 新讨论精确绑定差异的一侧；旧格式仍允许只提供行号。
+        const oldText = textAt(objects[view.mergeBase]?.tree, path);
+        const newText = textAt(objects[request.head]?.tree, path);
+        const contents = side === 'old' ? [oldText] : side === 'new' ? [newText] : [oldText, newText];
         if (!contents.some(content => typeof content === 'string' && line <= (content.match(/[^\n]*\n|[^\n]+$/g) || []).length)) throw new Error('行号超出文件范围。');
       }
-      request.comments.push({ id: request.comments.length + 1, actor, body, path, line, head: request.head, thread: Boolean(payload.thread), resolved: false });
+      request.comments.push({ id: request.comments.length + 1, actor, body, path, line, head: request.head,
+        ...(side && { side, mergeBase: view.mergeBase }), thread: Boolean(payload.thread), resolved: false });
       this.event(request, actor, '添加' + (payload.thread ? '审核讨论' : '评论') + (path ? ' · ' + path + (line ? ':' + line : '') : '') + '：' + body);
       return '已添加 PR #' + request.id + ' 的讨论。';
     }
@@ -270,6 +279,7 @@
 
     /** 平台原子合并仅移动远程目标；重新核验最新版本与门禁，不复用旧的“可合并”按钮结果。 */
     merge(request, actor, strategy) {
+      if (actor !== 'integrator') throw new Error('只有合并负责人可以执行平台合并。');
       const view = this.eligibility(request, actor, strategy);
       if (!view.canMerge) throw new Error('暂不能合并：' + view.reasons.join('；'));
       const message = request.title + ' (#' + request.id + ')';
