@@ -192,6 +192,8 @@
         tags: clone(this.tags), tracking: clone(this.tracking), upstreams: clone(this.upstreams), pending: clone(this.pending), stashes: clone(this.stashes), reflog: clone(this.reflog), previousCheckout: clone(this.previousCheckout),
         remote: clone(sim.state.remote), nextId: sim.state.nextId
       };
+      // 平台保护规则对三个身份一致生效；辅助仓库只读取规则，不能通过命令改写 PR 数据。
+      if (sim.state.pullRequests) repository.state.pullRequests = clone(sim.state.pullRequests);
       return repository;
     }
 
@@ -850,12 +852,13 @@
       return { output: '撤回完成，创建 ' + id, explanation: '已把暂存的冲突解决结果保存为新的反向提交。' };
     }
 
-    /** 中止恢复原来的引用与文件；已生成对象和独立远程更新仍保留，符合历史对象不可变约束。 */
+    /** 中止仅恢复本地操作；保留新对象、独立远程更新及平台审核和保护，避免回退其他身份的操作。 */
     abort(type) {
       const op = this.state.pending;
       if (!op || op.type !== type) throw new Error('没有进行中的 ' + type + ' 操作。');
-      const { commits, nextId, remote, reflog } = this.state;
+      const { commits, nextId, remote, reflog, pullRequests } = this.state;
       this.state = clone(op.saved); this.state.commits = commits; this.state.nextId = nextId; this.state.remote = remote; this.state.reflog = reflog;
+      if (pullRequests) this.state.pullRequests = pullRequests;
       return { output: '已中止 ' + type, explanation: 'HEAD、分支标签、工作区和暂存区恢复到本次操作前。' };
     }
 
@@ -913,6 +916,9 @@
       const destination = c.branch || this.state.upstreams[source];
       if (!destination) throw new Error('当前分支没有上游，请使用 git push -u origin ' + source + '。');
       const id = this.state.branches[source], old = this.state.remote.branches[destination];
+      if (this.state.pullRequests?.protected && ['main', 'dev'].includes(destination) && id !== old) {
+        throw new Error('分支受保护：不能直接推送 ' + destination + '。请推送功能分支并创建 PR，由其他身份审核后通过平台合并。');
+      }
       const objects = { ...this.state.remote.commits, ...this.state.commits };
       if (old && !this.isAncestor(old, id, objects)) throw new Error('推送被拒绝（non-fast-forward）：远程有本地尚未整合的历史。请先 fetch/pull 并整合，再 push。');
       for (const current of this.ancestors(id)) this.state.remote.commits[current] = clone(this.state.commits[current]);
@@ -927,6 +933,9 @@
       // 不把本地分支或跟踪引用误当作远程实际分支，校验失败时不创建对象或消耗提交编号。
       if (typeof branch !== 'string' || !own(this.state.remote.branches, branch)) {
         return { ok: false, output: '请选择一个已存在的远程分支。', explanation: '本地新分支需要先执行 git push -u origin <分支名>，才能在远程模拟他人提交。' };
+      }
+      if (this.state.pullRequests?.protected && ['main', 'dev'].includes(branch)) {
+        return { ok: false, output: '分支受保护，请通过 PR 更新 ' + branch + '。', explanation: '快捷远程提交也不能绕过平台保护。' };
       }
       const old = this.state.remote.branches[branch], previous = this.state.remote.commits[old].tree, tree = clone(previous);
       const path = 'team.txt', added = '协作者更新 ' + this.state.nextId;

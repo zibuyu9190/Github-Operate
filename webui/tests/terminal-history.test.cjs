@@ -28,6 +28,21 @@ test('完整历史不受窗口 80 条显示上限影响，失败、冲突、暂�
   assert.equal(text.text.match(/\$ git status/g).length, 85);
 });
 
+test('PR 平台操作与 Git 命令分别标记，复制与快照恢复保留实际审核结果', () => {
+  const history = new History();
+  history.record(entry());
+  history.record(entry({ command: 'PR #1 · 批准改动', output: '已提交审核', result: { ok: true, command: { name: 'pr', action: 'review' } } }));
+  history.record(entry({ actor: 'integrator', command: 'PR #1 · 合并 PR', output: '尚有未解决讨论', result: { ok: false, command: { name: 'pr', action: 'merge' } } }));
+  const restored = new History(); restored.entries = [...history.entries];
+  const own = restored.format('local', { scene: '基础提交' });
+  assert.equal(own.count, 2);
+  assert.match(own.text, /\$ git status/);
+  assert.match(own.text, /平台操作：PR #1 · 批准改动/);
+  assert.doesNotMatch(own.text, /\$ PR/);
+  const merger = restored.format('integrator', { scene: '基础提交' });
+  assert.match(merger.text, /失败\n平台操作：PR #1 · 合并 PR\n尚有未解决讨论/);
+});
+
 test('清理同时移除双方全部记录，空输入不入历史，新页面没有前次记录', () => {
   const history = new History(); history.record(entry()); history.record(entry({ actor: 'remote' }));
   history.record(entry({ command: '  ' })); assert.equal(history.list().length, 2);

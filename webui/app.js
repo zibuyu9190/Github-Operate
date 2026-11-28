@@ -73,6 +73,18 @@
   const repositoryBrowser = new GitRepositoryBrowser.View(() => ({ state: graphState(), actor: editorMode }), cancelReplay);
   const repositoryStatus = new GitRepositoryStatus.StatusView(filePanel, fillCommand);
   const remoteSync = new GitRepositoryStatus.SyncView($('remote-sync'));
+  const prPlatform = new GitPullRequests.Platform(sim);
+  const prView = new GitPullRequestView.View({
+    platform: prPlatform,
+    readActor: () => editorMode,
+    readBranch: () => graphState().head.branch,
+    switchActor: switchEditorMode,
+    beforeOpen: cancelReplay,
+    onAction: runPlatformAction,
+    onCommand: (command, actor) => { if (switchEditorMode(actor)) fillCommand(command); },
+    onUndo: undoCommand,
+    canUndo: () => commandUndos.length > 0
+  });
 
   const labels = [
     '编辑与提交',
@@ -355,6 +367,7 @@
     const branch = session.workspace.branch;
     cancelReplay();
     const result = session.workspace.execute(sim, command);
+    prPlatform.sync();
     const changed = Boolean(result.ok || result.fetchCompleted);
     lesson.record(result);
     terminalEntry(command, result.output, result, editorMode, branch);
@@ -426,7 +439,7 @@
     const commandLine = node(
       'div',
       'terminal-command',
-      '[' + roles[actor].terminal + ' · ' + (branch || '分离 HEAD') + '] $ ' + command
+      '[' + roles[actor].terminal + ' · ' + (branch || '分离 HEAD') + '] ' + (result?.command?.name === 'pr' ? '平台：' : '$ ') + command
     );
     const type = !result ? '' : !result.ok ? 'terminal-error' : result.conflict || result.paused ? 'terminal-conflict' : '';
     if (result) {
@@ -498,6 +511,7 @@
       }])),
       terminal: captureTerminalSession(),
       commandEntries: [...commandHistory.entries],
+      prView: prView.capture(),
       fileMessage: $('file-message').textContent,
       fileError: $('file-message').classList.contains('error'),
       replayResult: replayController.lastResult,
@@ -527,8 +541,24 @@
     $('explanation').textContent = snapshot.explanation;
     $('flow').replaceChildren(...snapshot.flow);
     replayController.setResult(snapshot.replayResult);
+    prView.restore(snapshot.prView);
     message(snapshot.fileMessage, snapshot.fileError);
     render();
+  }
+
+  /** 平台写操作与 Git 命令共用日志和撤销；查看 PR、差异和切换身份不产生写操作。 */
+  function runPlatformAction(action, payload, caption) {
+    cancelReplay();
+    const snapshot = capturePractice(), graphBefore = structuredClone(graphState());
+    const branch = graphState().head.branch;
+    const result = prPlatform.execute(editorMode, action, payload);
+    const label = 'PR' + (payload.id ? ' #' + payload.id : '') + ' · ' + caption;
+    terminalEntry(label, result.output, result, editorMode, branch);
+    recordCommandUndo(snapshot, label);
+    render(result.ok);
+    updateExplanation(result, label);
+    if (result.ok) replayController.setResult({ ...result, graphBefore, graphAfter: structuredClone(graphState()) });
+    return result;
   }
 
   function renderCommandUndo() {
@@ -588,6 +618,7 @@
     clearCommandHistory();
     repositoryBrowser.reset();
     remoteSync.reset();
+    prView.reset();
     lesson = new GitLessons.Practice(scene, sim.snapshot(), previousRoute);
     graph.previous = new Map();
     graph.previousTags = new Map();
@@ -624,6 +655,7 @@
 
   function render(animate = false) {
     initializeRemoteSessions();
+    prView.update();
     renderRemote();
     const state = graphState();
     const prefix = editorMode === 'local' ? '' : roles[editorMode].owner + ' · ';
@@ -975,6 +1007,7 @@
         ? session.workspace.execute(sim, input)
         : { ok: false, output: '暂无远程分支，请切回本地 push 后再试。', explanation: '命令未执行。' }
       : sim.execute(input);
+    prPlatform.sync();
     const changed = Boolean(result.ok || result.fetchCompleted);
     lesson.record(result);
     if (remote && result.ok && result.command.name === 'commit') {

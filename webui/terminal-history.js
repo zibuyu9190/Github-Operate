@@ -13,7 +13,7 @@
     record({ actor, branch, scene, command, output = '', result, timestamp = Date.now() }) {
       if (!Object.hasOwn(ACTORS, actor)) throw new Error('未知的命令执行身份。');
       if (!command.trim()) return;
-      this.entries.push(Object.freeze({ sequence: this.entries.length + 1, actor, branch: branch || '分离 HEAD', scene, command, output: String(output), status: statusOf(result), timestamp }));
+      this.entries.push(Object.freeze({ sequence: this.entries.length + 1, actor, branch: branch || '分离 HEAD', scene, command, output: String(output), status: statusOf(result), timestamp, platform: result?.command?.name === 'pr' }));
     }
 
     list(scope = 'all') {
@@ -28,10 +28,10 @@
       const entries = this.list(scope);
       if (!entries.length) return null;
       const lines = ['Git 图解实验室 · 历史命令', '练习：' + scene, '复制范围：' + label(scope), '命令数量：' + entries.length,
-        '仅包含本轮实际执行记录（含失败和按钮执行的 Git 命令），不包含未执行草稿。', ''];
+        '仅包含本轮实际执行记录（含失败、按钮执行的 Git 命令及标注的平台操作），不包含未执行草稿。', ''];
       for (const entry of entries) {
         lines.push('[' + entry.sequence + '] ' + dateText(entry.timestamp) + ' | ' + label(entry.actor) + ' | 分支：' + entry.branch + ' | ' + entry.status,
-          '$ ' + entry.command, entry.output, '');
+          (entry.platform ? '平台操作：' : '$ ') + entry.command, entry.output, '');
       }
       return { text: lines.join('\n').replace(/\r\n?/g, '\n'), count: entries.length };
     }

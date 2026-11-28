@@ -1,0 +1,269 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { Simulator, RemoteWorkspace } = require('../simulator.js');
+const { Platform } = require('../pull-requests.js');
+
+function fixture() {
+  const sim = new Simulator(), platform = new Platform(sim);
+  platform.data;
+  const run = command => {
+    const result = sim.execute(command); assert.equal(result.ok, true, command + '\n' + result.output); return result;
+  };
+  const act = (action, payload = {}, actor = 'integrator', ok = true) => {
+    const result = platform.execute(actor, action, payload);
+    assert.equal(result.ok, ok, action + '\n' + result.output);
+    return result;
+  };
+  const feature = (name = 'feature-order', file = 'order.txt', content = '订单功能\n') => {
+    run('git switch dev'); run('git switch -c ' + name);
+    sim.editFile(file, content); run('git add .'); run('git commit -m "实现功能"'); run('git push -u origin ' + name);
+  };
+  const create = (source = 'feature-order', extra = {}) => {
+    act('create', { title: '功能 PR', body: '说明与验证记录', source, target: 'dev', ...extra }, 'local');
+    return platform.data.requests.at(-1).id;
+  };
+  const ready = id => {
+    act('review', { id, decision: 'approve' }, 'remote');
+    act('checks', { id });
+    act('check-result', { id, token: platform.request(id).checks.token, outcome: 'success', report: '模拟订单和购物车关联测试通过' });
+  };
+  return { sim, platform, run, act, feature, create, ready };
+}
+
+test('创建 PR 只读取远程提交；拒绝未推送、无改动、同分支和重复申请', () => {
+  const f = fixture();
+  f.run('git switch -c unpublished');
+  for (const source of ['unpublished', 'main', 'dev', '__proto__']) {
+    const before = f.sim.snapshot();
+    f.act('create', { source, target: 'dev', title: '无效 PR' }, 'local', false);
+    assert.deepEqual(f.sim.snapshot(), before);
+  }
+  f.feature(); const id = f.create();
+  assert.equal(id, 1);
+  const view = f.platform.inspect(f.platform.request(id));
+  assert.deepEqual(view.files, ['order.txt']); assert.equal(view.mergeBase, 'C2');
+  assert.deepEqual(view.commits.map(commit => commit.id), ['C3']);
+  f.sim.editFile('unpublished.txt', '未提交或未推送\n');
+  assert.deepEqual(f.platform.inspect(f.platform.request(id)).files, ['order.txt']);
+  const before = f.sim.snapshot();
+  f.act('create', { source: 'feature-order', target: 'dev', title: '重复' }, 'remote', false);
+  assert.deepEqual(f.sim.snapshot(), before);
+});
+
+test('草稿可评论但不能批准或合并；作者不能自批，其他身份可审核', () => {
+  const f = fixture(); f.feature(); const id = f.create(undefined, { draft: true });
+  f.act('review', { id, decision: 'approve' }, 'remote', false);
+  f.act('checks', { id }, 'integrator', false);
+  f.act('review', { id, decision: 'comment', body: '先补验证说明' }, 'local');
+  f.act('merge', { id }, 'integrator', false);
+  f.act('draft', { id, draft: false }, 'remote', false);
+  f.act('draft', { id, draft: false }, 'local');
+  f.act('review', { id, decision: 'approve' }, 'local', false);
+  f.act('review', { id, decision: 'changes', body: '修改' }, 'local', false);
+  f.act('review', { id, decision: 'approve' }, 'remote');
+});
+
+test('来源更新永久废弃旧批准与检查；不能通过退回同一来源 ID 恢复批准', () => {
+  const f = fixture(); f.feature(); const id = f.create(); f.ready(id);
+  const old = f.platform.request(id).head;
+  f.sim.editFile('order.txt', '订单第二版\n'); f.run('git add .'); f.run('git commit -m "修正"'); f.run('git push');
+  f.platform.sync();
+  assert.equal(f.platform.request(id).checks, null);
+  assert.equal(f.platform.eligibility(f.platform.request(id), 'integrator').approvals.length, 0);
+  f.sim.state.remote.branches['feature-order'] = old; f.platform.sync();
+  assert.equal(f.platform.eligibility(f.platform.request(id), 'integrator').approvals.length, 0);
+  f.act('merge', { id }, 'integrator', false);
+});
+
+test('目标前进使检查过期并要求同步功能分支，精确版本校验拒绝旧页面审核', () => {
+  const f = fixture(); f.feature(); const id = f.create(); f.ready(id);
+  const old = { head: f.platform.request(id).head, base: f.platform.request(id).base };
+  f.sim.simulateRemote('dev'); f.platform.sync();
+  const view = f.platform.eligibility(f.platform.request(id), 'integrator');
+  assert.ok(view.reasons.some(reason => reason.includes('落后')));
+  assert.equal(f.platform.request(id).checks, null);
+  f.act('review', { id, decision: 'approve', version: old }, 'remote', false);
+  f.act('merge', { id }, 'integrator', false);
+  f.run('git fetch'); f.run('git merge origin/dev'); f.run('git push'); f.platform.sync();
+  f.ready(id);
+  assert.equal(f.platform.eligibility(f.platform.request(id), 'integrator').canMerge, true);
+});
+
+test('新一轮检查拒绝旧运行的乱序结果；失败、等待和空报告不能伪造通过', () => {
+  const f = fixture(); f.feature(); const id = f.create();
+  f.act('checks', { id }); const stale = f.platform.request(id).checks.token;
+  f.act('checks', { id }); const token = f.platform.request(id).checks.token;
+  f.act('check-result', { id, token: stale, outcome: 'success', report: '旧结果' }, 'integrator', false);
+  f.act('check-result', { id, token, outcome: 'success', report: '' }, 'integrator', false);
+  f.act('check-result', { id, token, outcome: 'failure', report: '订单测试失败' });
+  f.act('review', { id, decision: 'approve' }, 'remote');
+  f.act('merge', { id }, 'integrator', false);
+  const failed = f.sim.snapshot();
+  f.act('check-result', { id, token, outcome: 'success', report: '不能覆盖已结束运行' }, 'integrator', false);
+  assert.deepEqual(f.sim.snapshot(), failed);
+  f.act('checks', { id });
+  f.act('check-result', { id, token: f.platform.request(id).checks.token, outcome: 'success', report: '重新模拟测试通过' });
+  assert.equal(f.platform.eligibility(f.platform.request(id), 'integrator').canMerge, true);
+});
+
+test('要求修改不会因别人批准或来源更新自动解除，原审核人批准后才解除', () => {
+  const f = fixture(); f.feature(); const id = f.create();
+  f.act('review', { id, decision: 'changes', body: '请补边界测试' }, 'remote');
+  f.sim.editFile('order.txt', '增加边界处理\n'); f.run('git add .'); f.run('git commit -m "补边界"'); f.run('git push'); f.platform.sync();
+  f.act('review', { id, decision: 'approve' }, 'integrator');
+  f.act('checks', { id }); f.act('check-result', { id, token: f.platform.request(id).checks.token, outcome: 'success', report: '边界场景通过' });
+  f.act('merge', { id }, 'integrator', false);
+  f.act('review', { id, decision: 'approve' }, 'remote');
+  assert.equal(f.platform.eligibility(f.platform.request(id), 'integrator').canMerge, true);
+});
+
+test('文件行讨论、回复与解决状态参与门禁；旧版本讨论仍保留，非法位置整体拒绝', () => {
+  const f = fixture(); f.feature(); const id = f.create(); f.ready(id);
+  for (const location of [{ path: 'missing.txt' }, { path: 'order.txt', line: 100 }, { path: 'order.txt', line: '-1' }, { line: 'abc' }]) {
+    const before = f.sim.snapshot();
+    f.act('comment', { id, body: '位置无效', thread: true, ...location }, 'remote', false);
+    assert.deepEqual(f.sim.snapshot(), before);
+  }
+  f.act('comment', { id, body: '确认订单边界', path: 'order.txt', line: 1, thread: true }, 'remote');
+  f.act('reply', { id, comment: 1, body: '已经验证' }, 'local');
+  f.act('merge', { id }, 'integrator', false);
+  f.act('resolve', { id, comment: 1, resolved: true }, 'local');
+  assert.equal(f.platform.eligibility(f.platform.request(id), 'integrator').canMerge, true);
+  f.act('resolve', { id, comment: 1, resolved: false }, 'remote');
+  f.act('merge', { id }, 'integrator', false);
+});
+
+for (const strategy of ['merge', 'squash', 'rebase']) test(strategy + ' 平台合并原子更新远程，保留来源分支和全部本地状态', () => {
+  const f = fixture(); f.feature();
+  f.sim.editFile('order.txt', '第二版\n'); f.run('git add .'); f.run('git commit -m "第二次提交"'); f.run('git push');
+  const id = f.create(); f.ready(id);
+  const before = f.sim.snapshot(), head = before.remote.branches['feature-order'];
+  f.act('merge', { id, strategy });
+  const after = f.sim.snapshot(), tip = after.remote.branches.dev;
+  for (const key of Object.keys(before).filter(key => !['remote', 'nextId', 'pullRequests'].includes(key))) assert.deepEqual(after[key], before[key], key);
+  assert.equal(after.remote.branches['feature-order'], head);
+  assert.deepEqual(after.remote.commits[tip].tree, before.remote.commits[head].tree);
+  assert.deepEqual(after.remote.commits[tip].parents.length, strategy === 'merge' ? 2 : 1);
+  assert.equal(after.nextId - before.nextId, strategy === 'rebase' ? 2 : 1);
+  if (strategy === 'merge') assert.deepEqual(after.remote.commits[tip].parents, [before.remote.branches.dev, head]);
+  else assert.equal(f.sim.isAncestor(head, tip, after.remote.commits), false);
+  const merged = f.sim.snapshot();
+  f.act('merge', { id, strategy }, 'integrator', false); assert.deepEqual(f.sim.snapshot(), merged);
+  assert.equal(f.platform.request(id).status, 'merged');
+});
+
+test('冲突与残留标记不会被模拟业务测试通过覆盖；预览不生成对象或消耗编号', () => {
+  const f = fixture(); f.feature('feature-order', 'hello.txt', '订单文本\n'); const id = f.create();
+  f.act('review', { id, decision: 'approve' }, 'remote');
+  f.sim.simulateRemote('dev');
+  const objects = f.sim.state.remote.commits;
+  objects[f.sim.state.remote.branches.dev].tree['hello.txt'] = '另一个版本\n';
+  f.platform.sync();
+  const before = f.sim.snapshot(); assert.match(f.platform.inspect(f.platform.request(id)).conflict, /冲突/); assert.deepEqual(f.sim.snapshot(), before);
+  const marker = fixture(); marker.feature('feature-order', 'order.txt', '<<<<<<< HEAD\n残留标记\n=======\n内容\n>>>>>>> other\n');
+  const markerId = marker.create(); marker.ready(markerId);
+  assert.equal(marker.platform.request(markerId).checks.structure, 'failure');
+  marker.act('merge', { id: markerId }, 'integrator', false);
+});
+
+test('三个身份、别名推送与快捷远程提交均不能绕过保护；无变化 push 可以更新上游配置', () => {
+  const f = fixture();
+  const peers = ['remote', 'integrator'].map(actor => new RemoteWorkspace('main', f.sim.state.remote.commits.C2, f.sim.state.remote, actor));
+  f.act('protection', { enabled: true }, 'local', false);
+  f.act('protection', { enabled: true });
+  for (const repo of [f.sim, ...peers]) {
+    const execute = command => repo === f.sim ? repo.execute(command) : repo.execute(f.sim, command);
+    assert.equal(execute('git push -u origin main').ok, true);
+    repo.editFile('hello.txt', '直接推送\n');
+    assert.equal(execute('git add .').ok, true); assert.equal(execute('git commit -m "直接提交"').ok, true);
+    const before = f.sim.snapshot(), local = repo === f.sim ? null : structuredClone(repo);
+    assert.equal(execute('git push').ok, false);
+    assert.deepEqual(f.sim.snapshot(), before);
+    if (local) assert.deepEqual(structuredClone(repo), local);
+  }
+  const before = f.sim.snapshot(); assert.equal(f.sim.simulateRemote('dev').ok, false); assert.deepEqual(f.sim.snapshot(), before);
+  const alias = fixture(); alias.feature();
+  alias.sim.state.upstreams['feature-order'] = 'dev';
+  alias.act('protection', { enabled: true });
+  const aliased = alias.sim.snapshot();
+  assert.equal(alias.sim.execute('git push').ok, false);
+  assert.deepEqual(alias.sim.snapshot(), aliased, '保护按实际推送目标判断，功能分支名称不能绕过');
+});
+
+test('合并负责人也不能自批自己的 PR，但其他身份批准后可由负责人合并', () => {
+  const f = fixture(); f.feature();
+  f.act('create', { source: 'feature-order', target: 'dev', title: '负责人开发的功能' }, 'integrator');
+  const id = f.platform.data.requests.at(-1).id;
+  f.act('review', { id, decision: 'approve' }, 'integrator', false);
+  f.ready(id); f.act('merge', { id }, 'local', false); f.act('merge', { id });
+});
+
+test('关闭、重开、元数据编辑、合并后安全清理来源；不删除其他 PR 依赖或新增提交', () => {
+  const f = fixture(); f.feature(); const id = f.create();
+  f.act('close', { id }, 'remote', false);
+  f.act('edit', { id, title: '新标题', body: '新说明' }, 'local');
+  f.act('close', { id }, 'local');
+  f.act('review', { id, decision: 'approve' }, 'remote', false);
+  f.act('reopen', { id }, 'local');
+  f.ready(id); f.act('merge', { id });
+  f.sim.state.remote.branches.dependent = f.sim.state.remote.branches.dev;
+  f.act('create', { source: 'dependent', target: 'feature-order', title: '依赖原功能分支的 PR' }, 'remote');
+  const dependent = f.platform.data.requests.at(-1).id, blocked = f.sim.snapshot();
+  f.act('delete-source', { id }, 'integrator', false);
+  assert.deepEqual(f.sim.snapshot(), blocked);
+  f.act('close', { id: dependent }, 'remote');
+  const before = f.sim.snapshot();
+  f.sim.state.remote.branches['feature-order'] = f.sim.state.remote.branches.dev;
+  f.act('delete-source', { id }, 'integrator', false);
+  f.sim.state = before;
+  f.act('delete-source', { id });
+  assert.equal(Object.hasOwn(f.sim.state.remote.branches, 'feature-order'), false);
+  assert.equal(Object.hasOwn(f.sim.state.branches, 'feature-order'), true);
+});
+
+test('并行 PR 合并后使其他 PR 的检查过期，旧结果与旧合并按钮不能越过最新目标', () => {
+  const f = fixture(); f.feature(); const first = f.create(); f.ready(first);
+  f.feature('feature-cart', 'cart.txt', '购物车\n'); const second = f.create('feature-cart'); f.ready(second);
+  const request = f.platform.request(second), token = request.checks.token, version = { head: request.head, base: request.base };
+  f.act('merge', { id: first });
+  assert.equal(f.platform.request(second).checks, null);
+  f.act('check-result', { id: second, token, outcome: 'success', report: '旧目标结果' }, 'integrator', false);
+  f.act('merge', { id: second, version }, 'integrator', false);
+  f.run('git fetch'); f.run('git merge origin/dev'); f.run('git push'); f.platform.sync(); f.ready(second);
+  const before = f.sim.snapshot();
+  f.act('merge', { id: second, strategy: 'rebase' }, 'integrator', false);
+  assert.deepEqual(f.sim.snapshot(), before, '不支持重放合并提交时不能创建部分结果');
+  f.act('merge', { id: second, strategy: 'squash' });
+  const tree = f.sim.state.remote.commits[f.sim.state.remote.branches.dev].tree;
+  assert.equal(tree['order.txt'], '订单功能\n'); assert.equal(tree['cart.txt'], '购物车\n');
+});
+
+for (const operation of ['merge', 'rebase', 'cherry-pick']) test(operation + ' --abort 不回退冲突期间的平台审核和保护设置', () => {
+  const f = fixture(); f.feature('feature-order', 'hello.txt', '订单问候\n'); const id = f.create();
+  f.sim.simulateRemote('dev');
+  f.sim.state.remote.commits[f.sim.state.remote.branches.dev].tree['hello.txt'] = '另一种问候\n';
+  f.platform.sync(); f.run('git fetch');
+  assert.equal(f.run('git ' + operation + ' origin/dev').conflict, true);
+  f.act('protection', { enabled: true });
+  f.act('review', { id, decision: 'changes', body: '请解决问候冲突' }, 'remote');
+  f.act('comment', { id, body: '保留双方信息', thread: true }, 'remote');
+  const platform = structuredClone(f.platform.data), remote = structuredClone(f.sim.state.remote);
+  f.run('git ' + operation + ' --abort');
+  assert.deepEqual(f.platform.data, platform);
+  assert.deepEqual(f.sim.state.remote, remote);
+  assert.equal(f.sim.state.pending, null);
+});
+
+test('PR 数据随完整快照恢复；新平台合并不能复用已过期检查或残留批准', () => {
+  const f = fixture(); f.feature(); const id = f.create(); f.ready(id);
+  f.act('protection', { enabled: true });
+  const before = f.sim.snapshot();
+  f.act('merge', { id });
+  f.sim.state = before;
+  assert.equal(f.platform.request(id).status, 'open');
+  assert.equal(f.platform.data.protected, true);
+  assert.equal(f.platform.eligibility(f.platform.request(id), 'integrator').canMerge, true);
+  f.act('merge', { id });
+  f.sim.loadScene('basic');
+  assert.equal(f.platform.data.requests.length, 0); assert.equal(f.platform.data.protected, false);
+});
