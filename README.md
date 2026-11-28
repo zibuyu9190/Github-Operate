@@ -4,7 +4,7 @@
 
 ## Git 图解实验室（独立网页）
 
-日常使用桌面的 **Git 图解实验室** 快捷方式：双击会自动启动本地服务并打开 <http://127.0.0.1:17898/>，无需去项目目录寻找文件。重复双击会复用已有服务。服务按需启动，不注册 Windows 登录启动任务。
+日常使用桌面的 **Git 图解实验室** 快捷方式：双击会自动启动本地服务并打开 <http://127.0.0.1:17898/>，无需去项目目录寻找文件。重复双击会复用同版服务；发现旧版本时，在核对进程身份后自动更新服务，再打开网页。服务按需启动，不注册 Windows 登录启动任务。
 
 启动需要 Windows 与 PowerShell 7，不需要 Java、Python、Node.js、npm 或网络。服务只监听 `127.0.0.1:17898`，仅提供 WebUI 静态资源，不读写真实 Git 仓库，也不连接 GitHub。双击 [`webui/index.html`](webui/index.html) 仍可直接离线打开。
 
@@ -74,7 +74,7 @@
 
 合并负责人可勾选“保护 main / dev”，禁止所有身份直接向这两个分支推送改动，必须通过 PR；默认关闭，便于继续原有命令练习。PR 合并本身始终执行上述门禁。创建、审核、讨论、检查、保护设置及合并均记入对应身份的历史，标为“平台操作”，并与 Git 命令共用最近 100 步的撤销栈。查看 PR 和切换身份不产生执行记录；不同身份、不同 PR 的未发送意见分别保存。重置清空 PR 与保护设置，撤销重置可恢复，刷新或切换场景后清空。
 
-更新本版本后，已运行的本地静态服务须先停止再启动，以加载新增资源的路由；随后刷新网页加载新版。请先复制需要保留的练习历史，刷新会清空当前练习。
+更新网页后，重新双击桌面快捷方式即可自动更新旧版本服务的资源路由，再刷新或重新打开网页。服务更新不会主动刷新已有页面；请先复制需要保留的练习历史，页面刷新会清空当前练习。若 PR 脚本加载失败，页面会提示并保留普通 Git 练习，不再显示空白工作台。
 
 ### 支持的命令
 
@@ -143,6 +143,7 @@ $env:GIT_PLAYGROUND_CHROMIUM = 'C:\Program Files\Google\Chrome\Application\chrom
 node --test webui/tests/browser-smoke.cjs
 node --test webui/tests/command-undo-smoke.cjs
 node --test webui/tests/pull-requests-smoke.cjs
+node --test webui/tests/startup-smoke.cjs
 ```
 
 Windows 上可执行 `node --test webui/tests/service-smoke.cjs`。该测试需 PowerShell 7，在验证目录复制静态页面和服务脚本，使用独立的回环端口验证启动、复用、并发请求和停止。

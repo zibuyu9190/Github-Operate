@@ -3,7 +3,7 @@
 .SYNOPSIS
 创建桌面快捷方式，按需启动 Git 图解实验室本地服务。
 .DESCRIPTION
-Shortcut 创建桌面入口；Start 等待本机后台服务就绪后打开浏览器，重复启动复用原进程。
+Shortcut 创建桌面入口；Start 等待本机后台服务就绪后打开浏览器，同版复用，旧版自动更新。
 Serve 仅提供 webui 中的明确静态资源，不执行 Git，也不暴露项目其他文件。
 Stop 只停止经过身份核对的本项目进程，不安装登录启动任务。
 #>
@@ -28,7 +28,11 @@ $script:LogPath = Join-Path $script:RepositoryRoot 'target/webui-service/service
 $script:Utf8 = [Text.UTF8Encoding]::new($false)
 $identityBytes = $script:Utf8.GetBytes($script:RepositoryRoot.ToLowerInvariant())
 $hasher = [Security.Cryptography.SHA256]::Create()
-try { $script:Instance = [BitConverter]::ToString($hasher.ComputeHash($identityBytes)).Replace('-', '').Substring(0, 16) }
+try {
+    $script:Instance = [BitConverter]::ToString($hasher.ComputeHash($identityBytes)).Replace('-', '').Substring(0, 16)
+    # 版本绑定进程启动时的脚本；磁盘更新后不能把仍持有旧路由的进程误判为新版。
+    $script:ServerRevision = [BitConverter]::ToString($hasher.ComputeHash([IO.File]::ReadAllBytes($script:ServerScript))).Replace('-', '')
+}
 finally { $hasher.Dispose() }
 $script:ServerArguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Action Serve -Port {1}' -f $script:ServerScript, $Port
 
@@ -64,7 +68,14 @@ function Test-ServicePort {
 }
 
 function Start-BackgroundService {
-    if ($null -eq (Get-ServiceHealth)) {
+    $health = Get-ServiceHealth
+    if ($null -ne $health -and ($null -eq $health.PSObject.Properties['revision'] -or $health.revision -cne $script:ServerRevision)) {
+        Write-Host '检测到旧版本本地服务，正在更新网页资源路由。'
+        # 复用停止入口的进程身份校验，只更新本项目的服务，不刷新已打开页面的练习。
+        Stop-BackgroundService
+        $health = $null
+    }
+    if ($null -eq $health) {
         if (Test-ServicePort) { throw "端口 $Port 已被其他服务占用，未停止或替换该服务。" }
         $serverProcess = Start-Process -FilePath $script:PowerShellPath -ArgumentList $script:ServerArguments -WorkingDirectory $script:RepositoryRoot -WindowStyle Hidden -PassThru
         $deadline = [DateTime]::UtcNow.AddSeconds(10)
@@ -171,7 +182,7 @@ function Invoke-StaticRequest {
     }
     $requestPath = [Uri]::UnescapeDataString($parts[1].Split('?')[0])
     if ($requestPath -ceq '/__health') {
-        $health = @{ app = 'git-playground'; instance = $script:Instance; port = $Port; pid = $PID } | ConvertTo-Json -Compress
+        $health = @{ app = 'git-playground'; instance = $script:Instance; port = $Port; pid = $PID; revision = $script:ServerRevision } | ConvertTo-Json -Compress
         Write-HttpResponse $stream 200 'application/json; charset=utf-8' ($script:Utf8.GetBytes($health)) $headOnly
         return
     }
@@ -218,7 +229,7 @@ function Start-StaticServer {
         $definition = (Get-Command -Name $functionName -CommandType Function).Definition
         $session.Commands.Add([Management.Automation.Runspaces.SessionStateFunctionEntry]::new($functionName, $definition))
     }
-    foreach ($entry in @{ WebRoot = $script:WebRoot; Instance = $script:Instance; Utf8 = $script:Utf8; Port = $Port }.GetEnumerator()) {
+    foreach ($entry in @{ WebRoot = $script:WebRoot; Instance = $script:Instance; ServerRevision = $script:ServerRevision; Utf8 = $script:Utf8; Port = $Port }.GetEnumerator()) {
         $session.Variables.Add([Management.Automation.Runspaces.SessionStateVariableEntry]::new($entry.Key, $entry.Value, '静态服务配置'))
     }
     $pool = [RunspaceFactory]::CreateRunspacePool(1, $limit, $session, $Host)

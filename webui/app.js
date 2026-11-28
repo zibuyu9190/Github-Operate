@@ -73,8 +73,11 @@
   const repositoryBrowser = new GitRepositoryBrowser.View(() => ({ state: graphState(), actor: editorMode }), cancelReplay);
   const repositoryStatus = new GitRepositoryStatus.StatusView(filePanel, fillCommand);
   const remoteSync = new GitRepositoryStatus.SyncView($('remote-sync'));
-  const prPlatform = new GitPullRequests.Platform(sim);
-  const prView = new GitPullRequestView.View({
+  // PR 是独立扩展；旧服务缺少新增路由时保留普通练习，不能让缺失依赖中断整个工作台。
+  const prReady = Boolean(globalThis.GitPullRequests?.Platform && globalThis.GitPullRequestView?.View &&
+    getComputedStyle(document.documentElement).getPropertyValue('--git-pr-ui').trim() === 'ready');
+  const prPlatform = prReady ? new GitPullRequests.Platform(sim) : null;
+  const prView = prReady ? new GitPullRequestView.View({
     platform: prPlatform,
     readActor: () => editorMode,
     readBranch: () => graphState().head.branch,
@@ -84,7 +87,17 @@
     onCommand: (command, actor) => { if (switchEditorMode(actor)) fillCommand(command); },
     onUndo: undoCommand,
     canUndo: () => commandUndos.length > 0
-  });
+  }) : null;
+  if (!prReady) {
+    const instruction = location.protocol === 'file:'
+      ? '请检查网页文件是否完整，再重新打开。'
+      : ['127.0.0.1', 'localhost'].includes(location.hostname)
+        ? '请重新双击桌面快捷方式更新本地服务，再刷新页面；刷新会清空当前练习。'
+        : '请刷新页面加载完整版本；若仍无法加载，请检查网站部署资源。刷新会清空当前练习。';
+    const notice = node('p', 'startup-notice', 'PR 审核资源未加载，普通 Git 练习仍可使用。' + instruction);
+    notice.id = 'startup-notice'; notice.setAttribute('role', 'alert');
+    document.querySelector('.app-header').after(notice);
+  }
 
   const labels = [
     '编辑与提交',
@@ -367,7 +380,7 @@
     const branch = session.workspace.branch;
     cancelReplay();
     const result = session.workspace.execute(sim, command);
-    prPlatform.sync();
+    prPlatform?.sync();
     const changed = Boolean(result.ok || result.fetchCompleted);
     lesson.record(result);
     terminalEntry(command, result.output, result, editorMode, branch);
@@ -511,7 +524,7 @@
       }])),
       terminal: captureTerminalSession(),
       commandEntries: [...commandHistory.entries],
-      prView: prView.capture(),
+      prView: prView?.capture(),
       fileMessage: $('file-message').textContent,
       fileError: $('file-message').classList.contains('error'),
       replayResult: replayController.lastResult,
@@ -541,7 +554,7 @@
     $('explanation').textContent = snapshot.explanation;
     $('flow').replaceChildren(...snapshot.flow);
     replayController.setResult(snapshot.replayResult);
-    prView.restore(snapshot.prView);
+    prView?.restore(snapshot.prView);
     message(snapshot.fileMessage, snapshot.fileError);
     render();
   }
@@ -618,7 +631,7 @@
     clearCommandHistory();
     repositoryBrowser.reset();
     remoteSync.reset();
-    prView.reset();
+    prView?.reset();
     lesson = new GitLessons.Practice(scene, sim.snapshot(), previousRoute);
     graph.previous = new Map();
     graph.previousTags = new Map();
@@ -655,7 +668,7 @@
 
   function render(animate = false) {
     initializeRemoteSessions();
-    prView.update();
+    prView?.update();
     renderRemote();
     const state = graphState();
     const prefix = editorMode === 'local' ? '' : roles[editorMode].owner + ' · ';
@@ -1007,7 +1020,7 @@
         ? session.workspace.execute(sim, input)
         : { ok: false, output: '暂无远程分支，请切回本地 push 后再试。', explanation: '命令未执行。' }
       : sim.execute(input);
-    prPlatform.sync();
+    prPlatform?.sync();
     const changed = Boolean(result.ok || result.fetchCompleted);
     lesson.record(result);
     if (remote && result.ok && result.command.name === 'commit') {

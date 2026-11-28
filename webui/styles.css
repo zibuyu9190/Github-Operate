@@ -75,6 +75,15 @@ a {
 }
 
 /* ==================== 顶部工作台导航栏 ==================== */
+.startup-notice {
+  flex: none;
+  padding: 8px 14px;
+  color: #9a3412;
+  background: #fff7ed;
+  border-bottom: 1px solid #fed7aa;
+  line-height: 1.6;
+}
+
 .app-header {
   height: 54px;
   flex: none;

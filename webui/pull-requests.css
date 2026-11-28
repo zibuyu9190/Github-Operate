@@ -1,3 +1,5 @@
+/* 启动时检测样式是否实际生效；部分浏览器在 CSS 404 后仍创建空 stylesheet 对象。 */
+:root { --git-pr-ui: ready; }
 .pr-dialog { width: min(1180px, 96vw); max-width: 96vw; max-height: 94dvh; padding: 0; border: 1px solid #cbd5e1; border-radius: 14px; color: #172338; background: #f8fafc; }
 .pr-dialog::backdrop { background: #0f172ab3; }
 .pr-dialog *, .pr-dialog *::before, .pr-dialog *::after { box-sizing: border-box; }

@@ -9,7 +9,7 @@ const { promisify } = require('node:util');
 
 const run = promisify(execFile);
 
-test('本地静态服务可重复启动，空闲连接不阻塞静态文件，停止后释放端口', async t => {
+test('本地服务同版复用，旧路由及脚本更新自动换版，空闲连接不阻塞请求，停止后释放端口', async t => {
   const project = fs.realpathSync(path.resolve(__dirname, '../..'));
   const scratch = path.join(project, 'target', 'webui-validation');
   for (const directory of [path.dirname(scratch), scratch]) {
@@ -52,6 +52,7 @@ test('本地静态服务可重复启动，空闲连接不阻塞静态文件，�
   const first = await (await get('/__health')).json();
   assert.equal(first.app, 'git-playground');
   assert.equal(first.port, port);
+  assert.match(first.revision, /^[0-9A-F]{64}$/);
   await action('Start');
   const reused = await (await get('/__health')).json();
   assert.equal(reused.pid, first.pid);
@@ -80,6 +81,35 @@ test('本地静态服务可重复启动，空闲连接不阻塞静态文件，�
     assert.equal(await response.text(), '');
   }
   assert.equal((await get('/unlisted.txt')).status, 404);
+
+  // 复现发布前已启动的旧进程：健康响应无版本，内存路由缺少 PR，磁盘页面却已更新。
+  await action('Stop'); running = false;
+  const currentScript = fs.readFileSync(script, 'utf8');
+  const legacyScript = currentScript.replace('; revision = $script:ServerRevision', '')
+    .split(/\r?\n/).filter(line => !/^\s*'\/pull-request/.test(line)).join('\n');
+  assert.notEqual(legacyScript, currentScript);
+  fs.writeFileSync(script, legacyScript, 'utf8');
+  running = true; await action('Start');
+  const legacy = await (await get('/__health')).json();
+  assert.equal(legacy.revision, undefined);
+  assert.equal((await get('/pull-requests.js')).status, 404);
+  fs.writeFileSync(script, currentScript, 'utf8');
+  await action('Start');
+  const upgraded = await (await get('/__health')).json();
+  assert.notEqual(upgraded.pid, legacy.pid);
+  assert.equal(upgraded.revision, first.revision);
+  assert.equal((await get('/pull-requests.js')).status, 200);
+  assert.equal((await get('/pull-request-view.js')).status, 200);
+  assert.equal((await get('/pull-requests.css')).status, 200);
+  await action('Start');
+  assert.equal((await (await get('/__health')).json()).pid, upgraded.pid, '同版不能重复重启');
+
+  // 有版本字段的服务也必须识别磁盘脚本变化，而不是只检查端口是否可用。
+  fs.appendFileSync(script, '\n# 验证服务脚本版本更新\n', 'utf8');
+  await action('Start');
+  const changed = await (await get('/__health')).json();
+  assert.notEqual(changed.pid, upgraded.pid);
+  assert.notEqual(changed.revision, upgraded.revision);
   await action('Stop');
   running = false;
   await assert.rejects(get('/__health'));
