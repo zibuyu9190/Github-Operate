@@ -21,20 +21,20 @@ function fixture() {
 
 test('协作者多分支共用工作区，提交切换后按分支恢复，能从非当前分支 push', () => {
   const { sim, peer, run, commit } = fixture(), base = peer.baseId;
-  run('git switch -c dev'); assert.equal(peer.upstreams.dev, undefined);
+  run('git switch -c topic'); assert.equal(peer.upstreams.topic, undefined);
   const tip = commit('peer.txt', 'dev 内容\n');
   assert.equal(peer.execute(sim, 'git push').ok, false);
   run('git switch main'); assert.equal(peer.baseId, base); assert.equal(peer.work['peer.txt'], undefined);
-  run('git push origin dev'); assert.equal(sim.state.remote.branches.dev, tip); assert.equal(peer.branch, 'main'); assert.equal(peer.upstreams.dev, undefined);
-  run('git switch dev'); run('git push -u origin dev'); assert.equal(peer.upstreams.dev, 'dev');
+  run('git push origin topic'); assert.equal(sim.state.remote.branches.topic, tip); assert.equal(peer.branch, 'main'); assert.equal(peer.upstreams.topic, undefined);
+  run('git switch topic'); run('git push -u origin topic'); assert.equal(peer.upstreams.topic, 'topic');
   run('git switch -'); assert.equal(peer.branch, 'main');
-  run('git branch -m dev feature'); assert.equal(peer.branches.feature, tip); assert.equal(peer.upstreams.feature, 'dev');
+  run('git branch -m topic feature'); assert.equal(peer.branches.feature, tip); assert.equal(peer.upstreams.feature, 'topic');
   run('git switch feature'); assert.equal(peer.work['peer.txt'], 'dev 内容\n');
 });
 
 test('协作者切换保护会拒绝覆盖，失败不能创建半成品分支或丢失暂存状态', () => {
   const { sim, peer, run, commit } = fixture();
-  run('git checkout -b dev'); commit('hello.txt', 'dev 版本\n'); run('git switch main');
+  run('git checkout dev'); commit('hello.txt', 'dev 版本\n'); run('git switch main');
   peer.editFile('hello.txt', '尚未提交\n'); run('git add hello.txt'); peer.editFile('hello.txt', '再次编辑\n');
   const before = structuredClone(peer), shared = sim.snapshot();
   assert.equal(peer.execute(sim, 'git switch dev').ok, false);
@@ -58,7 +58,7 @@ test('协作者新远程分支须 fetch，switch 和 checkout 自动建立同名
 for (const operation of ['merge', 'rebase', 'cherry-pick']) test('协作者 ' + operation + ' 保存多分支历史并可继续或中止冲突', () => {
   for (const abort of [false, true]) {
     const { sim, peer, run, commit } = fixture();
-    run('git switch -c dev'); const source = commit('hello.txt', 'dev\n');
+    run('git switch dev'); const source = commit('hello.txt', 'dev\n');
     run('git switch main'); const target = commit('hello.txt', 'main\n');
     const input = 'git ' + operation + ' ' + (operation === 'cherry-pick' ? source : 'dev');
     assert.equal(run(input).conflict, true);

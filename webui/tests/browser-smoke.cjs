@@ -41,6 +41,41 @@ async function command(page, text) {
   assert.match(await page.locator('#terminal .terminal-command-status').last().textContent(), /成功|待解决冲突/);
 }
 
+test('默认 main 与 dev 在三个身份中均为可直接切换的本地分支，重置和刷新恢复预设', async t => {
+  const page = await open(t, { width: 390, height: 844 });
+  for (const actor of ['local', 'remote', 'integrator']) {
+    await page.locator('#terminal-' + actor).click();
+    assert.equal(await page.locator('#graph .commit-node').count(), 3);
+    assert.equal(await page.locator('#graph [data-ref="local:dev"]').count(), 1);
+    assert.equal(await page.locator('#graph [data-ref="tracking:dev"]').count(), 1);
+    assert.equal(await page.locator('.terminal-entry').count(), 0);
+    if (actor !== 'local') {
+      assert.equal(await page.locator('#terminal-branch option[value="dev"]').textContent(), 'dev');
+      await page.locator('#terminal-branch').selectOption('dev');
+    } else {
+      await command(page, 'git switch dev');
+    }
+    assert.match(await page.locator('#head-label').textContent(), /dev/);
+    assert.match(await page.locator('#repository-status').textContent(), /origin\/dev/);
+    await command(page, 'git status');
+    assert.match(await page.locator('#terminal .terminal-output').last().textContent(), /当前分支：dev[\s\S]*相对 origin\/dev：领先 0，落后 0/);
+    await page.locator('#undo-command').click();
+    await page.locator('#undo-command').click();
+    assert.match(await page.locator('#head-label').textContent(), /main/);
+    assert.equal(await page.locator('#graph [data-ref="local:dev"]').count(), 1);
+    assert.equal(await page.locator('.terminal-entry').count(), 0);
+  }
+  await page.locator('#terminal-local').click();
+  await command(page, 'git branch -d dev');
+  await page.locator('#restart').click();
+  assert.equal(await page.locator('#graph [data-ref="local:dev"]').count(), 1);
+  await page.locator('#undo-restart').click();
+  assert.equal(await page.locator('#graph [data-ref="local:dev"]').count(), 0);
+  await page.reload();
+  assert.equal(await page.locator('#graph [data-ref="local:dev"]').count(), 1);
+  await page.locator('.visual-panel').screenshot({ path: path.join(scratch, 'preset-dev-mobile.png') });
+});
+
 test('三个身份的 status 在终端与复制历史中保留状态分区和恢复提示', async t => {
   const page = await open(t, { width: 390, height: 844 });
   await page.evaluate(() => {
@@ -181,7 +216,7 @@ test('合并负责人获取两人的分支、解决冲突并统一推送，三�
   const history = page.locator('#terminal-history-copy');
   const devSync = page.locator('#remote-sync tr').filter({ has: page.getByRole('rowheader', { name: 'dev', exact: true }) });
   const tips = () => devSync.locator('td').allTextContents();
-  await command(page, 'git switch -c dev');
+  await command(page, 'git switch dev');
   await command(page, 'git push -u origin dev');
   await command(page, 'git switch -c feature-order');
   await editor.fill('订单改动\n');
@@ -206,7 +241,9 @@ test('合并负责人获取两人的分支、解决冲突并统一推送，三�
   await page.locator('#remote-sync summary').click();
   assert.equal(await page.locator('#editor-integrator').getAttribute('aria-pressed'), 'true');
   assert.match(await page.locator('#repository-status').textContent(), /合并负责人本地仓库/);
-  assert.deepEqual(await tips(), ['C2', '尚未获取未同步']);
+  assert.deepEqual(await tips(), ['C2', 'C2']);
+  const orderSync = page.locator('#remote-sync tr').filter({ has: page.getByRole('rowheader', { name: 'feature-order', exact: true }) });
+  assert.deepEqual(await orderSync.locator('td').allTextContents(), ['C3', '尚未获取未同步']);
   assert.equal(await history.isDisabled(), true);
   assert.equal(await input.inputValue(), '');
   await command(page, 'git fetch origin');
@@ -324,7 +361,7 @@ test('共享远程初始为空时，首次推送为辅助身份建仓，后续�
 
   await command(page, 'git push -u origin main');
   for (const button of await collaborators.all()) assert.equal(await button.isEnabled(), true);
-  await command(page, 'git switch -c dev');
+  await command(page, 'git switch dev');
   await command(page, 'git push -u origin dev');
   const devOption = page.locator('#terminal-branch option[value="dev"]');
   await page.locator('#editor-integrator').click();
@@ -561,7 +598,7 @@ async function noCrossingGraph(page) {
 
 test('--no-ff 的提交图在桌面、手机横竖屏和放大图中均保留两条清楚的通道', async t => {
   const page = await open(t, { width: 1366, height: 768 });
-  await command(page, 'git switch -c dev'); await command(page, 'git push -u origin dev');
+  await command(page, 'git switch dev'); await command(page, 'git push -u origin dev');
   for (let i = 0; i < 2; i++) {
     await page.locator('#file-editor').fill('功能开发 ' + i + '\n');
     await command(page, 'git add hello.txt'); await command(page, 'git commit -m "功能开发"');

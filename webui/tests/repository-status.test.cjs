@@ -34,7 +34,7 @@ test('协作者提交不提前更新数量，fetch 后显示分叉，合并与 p
 });
 
 test('分离 HEAD、不同名上游、丢失跟踪引用和缺失本地对象不伪造同步结果', () => {
-  const sim = new Simulator(); run(sim, 'git switch -c dev');
+  const sim = new Simulator(); run(sim, 'git switch dev');
   sim.state.upstreams.dev = 'main';
   assert.equal(repositorySummary(sim.state).upstream, 'main');
   sim.simulateRemote(); const tip = sim.state.remote.branches.main;

@@ -41,6 +41,8 @@ function fixture(t) {
     }
     git(['add', '.']); git(['commit', '-m', commit.message]); initialFiles = Object.keys(commit.tree);
   }
+  // 与实验室相同地预设 dev，后续比较涵盖该引用而不只验证 main。
+  git(['branch', 'dev', 'main']);
   const command = (...args) => {
     const encoded = ['git', ...args.map(x => /\s/.test(x) ? '"' + x.replaceAll('"', '\\"') + '"' : x)].join(' ');
     const result = sim.execute(encoded), actual = git(args, true);
@@ -317,7 +319,7 @@ test('真实 Git 对照：离线裸仓库 fetch、pull 两种整合及 push 拒�
 test('真实 Git 对照：协作者只推进远程 dev，fetch 与 pull 不误移动 main', t => {
   const f = fixture(t), remotePath = path.resolve(f.directory, '../remote.git'), collaborator = path.resolve(f.directory, '../collaborator');
   f.git(['init', '--bare', '-b', 'main', remotePath]); f.git(['remote', 'add', 'origin', remotePath]); f.command('push', '-u', 'origin', 'main');
-  f.command('switch', '-c', 'dev'); f.edit('hello.txt', 'dev 分支独有内容\n'); f.commit('准备 dev'); f.command('push', '-u', 'origin', 'dev'); f.command('switch', 'main');
+  f.command('switch', 'dev'); f.edit('hello.txt', 'dev 分支独有内容\n'); f.commit('准备 dev'); f.command('push', '-u', 'origin', 'dev'); f.command('switch', 'main');
   const main = f.git(['rev-parse', 'main'], false, remotePath).stdout.trim(), local = f.sim.snapshot();
   f.git(['clone', remotePath, collaborator]); f.git(['switch', '-c', 'dev', 'origin/dev'], false, collaborator);
   fs.writeFileSync(path.join(collaborator, 'team.txt'), '团队协作记录\n协作者更新 ' + f.sim.state.nextId + '\n', 'utf8');
@@ -383,7 +385,8 @@ for (const mode of ['--no-rebase', '--rebase']) test('真实 Git 对照：协作
 /** 真实第二份克隆与协作者状态对照，同时检查我的仓库不会被协作者命令改写。 */
 function collaboratorFixture(t) {
   const f = fixture(t), remote = path.resolve(f.directory, '../remote.git'), directory = path.resolve(f.directory, '../collaborator');
-  f.git(['init', '--bare', '-b', 'main', remote]); f.git(['remote', 'add', 'origin', remote]); f.command('push', '-u', 'origin', 'main'); f.git(['clone', remote, directory]);
+  f.git(['init', '--bare', '-b', 'main', remote]); f.git(['remote', 'add', 'origin', remote]); f.command('push', '-u', 'origin', 'main'); f.command('push', '-u', 'origin', 'dev'); f.git(['clone', remote, directory]);
+  f.git(['branch', '--track', 'dev', 'origin/dev'], false, directory);
   const peer = new RemoteWorkspace('main', f.sim.state.remote.commits[f.sim.state.remote.branches.main], f.sim.state.remote);
   const execute = (...args) => {
     const mine = f.sim.snapshot(), result = peer.execute(f.sim, 'git ' + args.map(arg => JSON.stringify(arg)).join(' ')), actual = f.git(args, true, directory);
@@ -429,7 +432,7 @@ function collaboratorFixture(t) {
 
 test('真实 Git 对照：协作者跨分支 stash、修订、reset、标签、摘取与反向提交', t => {
   const f = collaboratorFixture(t);
-  f.execute('switch', '-c', 'dev'); f.edit('peer.txt', '初版\n'); f.execute('add', '.'); f.execute('commit', '-m', '协作者开发');
+  f.execute('switch', 'dev'); f.edit('peer.txt', '初版\n'); f.execute('add', '.'); f.execute('commit', '-m', '协作者开发');
   f.edit('peer.txt', '修订\n'); f.execute('add', '.'); f.execute('commit', '--amend', '--no-edit'); f.execute('tag', '-a', 'v1.0', '-m', '版本');
   f.edit('peer.txt', '临时编辑\n'); f.execute('stash', 'push', '-u', '-m', '暂存开发'); f.execute('switch', 'main'); f.execute('switch', '-'); f.execute('stash', 'pop');
   f.execute('restore', 'peer.txt'); f.execute('mv', 'peer.txt', 'renamed.txt'); f.execute('commit', '-m', '改名');
@@ -444,7 +447,7 @@ test('真实 Git 对照：协作者跨分支 stash、修订、reset、标签、�
 
 for (const operation of ['merge', 'rebase']) test('真实 Git 对照：协作者多分支 ' + operation + ' 与远程跟踪分支切换', t => {
   const f = collaboratorFixture(t);
-  f.execute('switch', '-c', 'dev'); f.edit('peer.txt', 'dev 文件\n'); f.execute('add', '.'); f.execute('commit', '-m', 'dev 提交');
+  f.execute('switch', 'dev'); f.edit('peer.txt', 'dev 文件\n'); f.execute('add', '.'); f.execute('commit', '-m', 'dev 提交');
   f.execute('switch', 'main'); f.edit('main.txt', 'main 文件\n'); f.execute('add', '.'); f.execute('commit', '-m', 'main 提交');
   if (operation === 'merge') f.execute('merge', '--no-ff', 'dev');
   else { f.execute('switch', 'dev'); f.execute('rebase', 'main'); }

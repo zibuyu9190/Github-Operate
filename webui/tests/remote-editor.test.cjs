@@ -38,7 +38,7 @@ test('协作者新增、修改、删除多个文件及空文件，diff 与快照
 });
 
 test('main 与 dev 的协作者文件、暂存和基点彼此隔离，提交只推进目标远程分支', () => {
-  const sim = new Simulator(); run(sim, 'git switch -c dev'); run(sim, 'git push -u origin dev');
+  const sim = new Simulator(); run(sim, 'git switch dev'); run(sim, 'git push -u origin dev');
   const mainDraft = workspace(sim), devDraft = workspace(sim, 'dev'), originalMain = sim.state.remote.branches.main;
   mainDraft.editFile('hello.txt', 'main 草稿\n'); devDraft.editFile('hello.txt', 'dev 暂存\n'); stage(sim, devDraft);
   const result = submit(sim, devDraft); assert.equal(result.ok, true); assert.equal(result.branch, 'dev');

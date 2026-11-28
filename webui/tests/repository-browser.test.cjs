@@ -57,7 +57,7 @@ test('本地提交、push、远程协作者、fetch 与 pull 各自更新对应�
 });
 
 test('切换浏览来源或分支不会移动 HEAD，查看目录与文件后所有仓库状态保持不变', () => {
-  const sim = new Simulator(), model = new Model(); run(sim, 'git switch -c dev');
+  const sim = new Simulator(), model = new Model(); run(sim, 'git switch dev');
   commit(sim, 'src/deep/hello.txt', '<script>alert(1)</script>\n'); run(sim, 'git push -u origin dev');
   const before = sim.snapshot();
   model.read(sim.state); model.selectReference('branch:dev', sim.state); model.openPath('src', sim.state); model.openPath('src/deep/hello.txt', sim.state);
@@ -76,7 +76,7 @@ test('删除文件后退回最近存在的父目录，分支删除后选择有�
   run(sim, 'git rm src/deep/item.txt'); run(sim, 'git commit -m "删除嵌套文件"'); run(sim, 'git push');
   const snapshot = model.read(sim.state);
   assert.equal(snapshot.file, null); assert.equal(snapshot.directory, 'src'); assert.match(snapshot.notice, /不存在/);
-  run(sim, 'git branch dev'); model.selectSource('local', sim.state); model.selectReference('branch:dev', sim.state);
+  model.selectSource('local', sim.state); model.selectReference('branch:dev', sim.state);
   run(sim, 'git branch -d dev'); assert.equal(model.read(sim.state).ref.name, 'main');
 });
 
@@ -164,7 +164,7 @@ test('仓库浏览跟随身份与各自初始分支，隔离未推送提交并�
   otherWorkspaces.set('integrator', integrator);
   run(f.sim, 'git switch -c mine'); commit(f.sim, 'mine.txt', '我的未推送提交\n');
   const executePeer = command => { const result = peer.execute(f.sim, command); assert.equal(result.ok, true, result.output); };
-  executePeer('git switch -c dev'); peer.editFile('peer.txt', '协作者未推送提交\n');
+  executePeer('git switch dev'); peer.editFile('peer.txt', '协作者未推送提交\n');
   executePeer('git add .'); executePeer('git commit -m "协作者独立修改"');
   peer.editFile('draft.txt', '协作者未提交草稿'); executePeer('git add draft.txt');
   const mineBefore = f.sim.snapshot(), peerBefore = peer.commandContext(f.sim).state;
@@ -274,8 +274,8 @@ test('逐文件提交沿所选分支追溯，文件夹汇总内部变更，不�
   commit(sim, 'src/a.txt', '第一份\n'); const first = sim.headId();
   commit(sim, 'src/deep/b.txt', '第二份\n'); const second = sim.headId();
   commit(sim, 'src-old/other.txt', '相邻路径\n');
-  run(sim, 'git branch dev'); run(sim, 'git switch -c other'); commit(sim, 'src/a.txt', '另一分支\n');
-  model.selectSource('local', sim.state); model.selectReference('branch:dev', sim.state);
+  run(sim, 'git branch saved'); run(sim, 'git switch -c other'); commit(sim, 'src/a.txt', '另一分支\n');
+  model.selectSource('local', sim.state); model.selectReference('branch:saved', sim.state);
   let snapshot = model.read(sim.state);
   assert.equal(snapshot.entries.find(entry => entry.path === 'src').lastCommit.id, second);
   assert.equal(snapshot.entries.find(entry => entry.path === 'hello.txt').lastCommit.id, 'C0');

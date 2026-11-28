@@ -157,6 +157,11 @@
       // 只在建立协作者仓库时复制远程；之后必须 fetch，不能通过查看或切分支偷取新历史。
       this.commits = clone(remote?.commits || { [commit.id]: commit }); this.tracking = clone(remote?.branches || { [branch]: commit.id });
       this.branches = { [branch]: commit.id }; this.head = { branch, id: null }; this.upstreams = { [branch]: branch };
+      // 练习预设 dev 为本地分支并关联已有远程；其他新远程分支仍须 fetch 后自行切换。
+      if (own(this.tracking, 'dev')) {
+        this.branches.dev = this.tracking.dev;
+        this.upstreams.dev = 'dev';
+      }
       this.tags = {}; this.stashes = []; this.reflog = []; this.previousCheckout = null; this.pending = null;
     }
     editFile(path, text) {
@@ -1062,6 +1067,11 @@
         this.state.remote = { commits: clone(this.state.commits), branches: { main: tip } };
         this.state.tracking.main = tip;
       }
+      // 场景构造完成后再预设 dev，各仓库与跟踪引用分别沿用自己的 main 起点，不新增提交或切换 HEAD。
+      this.state.branches.dev = this.state.branches.main;
+      this.state.remote.branches.dev = this.state.remote.branches.main;
+      this.state.tracking.dev = this.state.tracking.main;
+      this.state.upstreams.dev = 'dev';
       this.state.reflog = [{ id: this.headId(), message: '练习场景起点' }];
     }
   }

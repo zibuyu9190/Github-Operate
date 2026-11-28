@@ -127,7 +127,7 @@ test('合并负责人按当前目标分支推荐先获取并同步上游，再�
 
   assert.match(usage('', snapshot()), /合并负责人.*fetch.*push/);
   assert.match(usage('git commit', snapshot()), /合并负责人.*git push/);
-  run(sim, 'git switch -c dev');
+  run(sim, 'git switch dev');
   run(sim, 'git push -u origin dev');
   run(sim, 'git switch -c release');
   run(sim, 'git push -u origin release');

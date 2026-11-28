@@ -201,7 +201,7 @@ test('远程追加保留既有空文件，原末行没有换行时仍新增独�
 });
 
 test('指定 dev 模拟提交从远程 dev 快照继续，其他引用与本地未推送内容均不改变', () => {
-  const sim = new Simulator(); run(sim, 'git switch -c dev');
+  const sim = new Simulator(); run(sim, 'git switch dev');
   change(sim, 'hello.txt', '远程 dev 的版本\n'); run(sim, 'git push -u origin dev');
   change(sim, 'hello.txt', '本地 dev 尚未推送的版本\n'); run(sim, 'git switch main');
   sim.editFile('local-only.txt', '本地未跟踪内容\n');
@@ -221,7 +221,7 @@ test('指定 dev 模拟提交从远程 dev 快照继续，其他引用与本地�
 });
 
 test('不同远程分支各自连续追加，目标不随本地 HEAD 变化，默认仍为 main', () => {
-  const sim = new Simulator(); run(sim, 'git switch -c dev'); run(sim, 'git push -u origin dev');
+  const sim = new Simulator(); run(sim, 'git switch dev'); run(sim, 'git push -u origin dev');
   const first = sim.simulateRemote('dev'), dev = structuredClone(sim.state.remote.commits[first.commitId]);
   const main = sim.simulateRemote(); assert.equal(main.branch, 'main');
   assert.equal(sim.state.head.branch, 'dev'); assert.equal(sim.state.remote.branches.dev, first.commitId);
@@ -233,8 +233,8 @@ test('不同远程分支各自连续追加，目标不随本地 HEAD 变化，�
 });
 
 test('仅本地分支、跟踪引用及非法目标不创建远程分支，失败保持完整状态', () => {
-  const sim = new Simulator(); run(sim, 'git branch dev');
-  for (const branch of ['dev', 'origin/main', 'missing', '', null, 0, {}, '__proto__', 'toString']) {
+  const sim = new Simulator(); run(sim, 'git branch local-only');
+  for (const branch of ['local-only', 'origin/main', 'missing', '', null, 0, {}, '__proto__', 'toString']) {
     const before = sim.snapshot(), result = sim.simulateRemote(branch);
     assert.equal(result.ok, false, String(branch)); assert.match(result.explanation, /git push -u origin/);
     assert.deepEqual(sim.snapshot(), before);
@@ -262,7 +262,10 @@ test('新分支推送并设置上游，未配置上游时拒绝隐式 push', () 
 test('分支删除检查合入关系，log --all 不列出仅远程对象或失去引用的提交', () => {
   const sim = new Simulator('branches'); assert.equal(sim.execute('git branch -d bugFix').ok, false);
   run(sim, 'git merge bugFix'); run(sim, 'git branch -d bugFix'); assert.equal(Object.hasOwn(sim.state.branches, 'bugFix'), false);
-  const local = new Simulator('reset'); const old = local.headId(); run(local, 'git reset --hard HEAD~1'); local.simulateRemote();
+  const local = new Simulator('reset');
+  // 显式构造没有保留分支的历史，避免预设 dev 继续引用待验证的旧提交。
+  for (const refs of [local.state.branches, local.state.tracking, local.state.remote.branches, local.state.upstreams]) delete refs.dev;
+  const old = local.headId(); run(local, 'git reset --hard HEAD~1'); local.simulateRemote();
   const output = run(local, 'git log --all').output; assert.equal(output.includes(old + ' '), false); assert.equal(output.includes(local.state.remote.branches.main + ' '), false);
 });
 

@@ -50,7 +50,7 @@ test('协作者选择删除处理冲突时，文件列表和推荐保留路径�
 
 test('协作者先 commit 保存到自己的本地，再 push 发布；我的本地暂存、HEAD 和跟踪不变', () => {
   const sim = new Simulator();
-  assert.equal(sim.execute('git switch -c dev').ok, true);
+  assert.equal(sim.execute('git switch dev').ok, true);
   assert.equal(sim.execute('git push -u origin dev').ok, true);
   sim.editFile('hello.txt', '我的暂存版\n'); sim.execute('git add .'); sim.editFile('hello.txt', '我的工作版\n');
   const local = localState(sim), remoteMain = sim.state.remote.branches.main, draft = workspace(sim, 'dev');

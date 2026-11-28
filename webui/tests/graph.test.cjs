@@ -69,7 +69,10 @@ test('默认等比适应容器，缩放始终限制在整图可见的范围', ()
 });
 
 for (const reduced of [false, true]) test('分支移动在减少动画偏好为 ' + reduced + ' 时遵循动画策略', () => {
-  const view = renderer(reduced), sim = new Simulator('reset'); view.graph.draw(sim.state);
+  const view = renderer(reduced), sim = new Simulator('reset');
+  // 此用例专门构造无 dev 引用的历史，确保 reset 后的 C2 确实成为孤立节点。
+  for (const refs of [sim.state.branches, sim.state.tracking, sim.state.remote.branches, sim.state.upstreams]) delete refs.dev;
+  view.graph.draw(sim.state);
   sim.execute('git reset --hard HEAD~1'); view.graph.draw(sim.state, { animate: true });
   assert.equal(view.animations.length > 0, !reduced);
   assert.ok(view.animations.every(frames => frames.every(frame => !Object.hasOwn(frame, 'transform'))));
@@ -89,7 +92,7 @@ test('手动重播可放慢分支指针提示，正常命令与减少动画偏�
 
 test('HEAD 在相同提交的分支间切换也持续提示变化，原样重绘不误报引用移动', () => {
   const sim = new Simulator(), view = renderer(false);
-  sim.execute('git branch dev'); view.graph.draw(sim.state);
+  view.graph.draw(sim.state);
   sim.execute('git switch dev'); view.graph.draw(sim.state, { animate: true, animationDuration: 6000 });
   const tags = view.all().filter(item => item.attrs['data-ref']?.startsWith('local:'));
   assert.equal(tags.length, 2); assert.ok(tags.every(item => item.attrs.class.includes('changed-ref')));
@@ -265,7 +268,8 @@ test('根提交挂 origin/main 且右侧分为三支：标签与提交线、其�
   // 固定根提交上的远程引用，保留此布局回归用例，不依赖基础场景的预置历史长度。
   run(sim, 'git reset --hard C0');
   sim.state.tracking.main = 'C0'; sim.state.remote.branches.main = 'C0';
-  run(sim, 'git switch -c dev'); commitFile(sim, 'dev.txt', 'dev\n');
+  sim.state.branches.dev = 'C0'; sim.state.tracking.dev = 'C0'; sim.state.remote.branches.dev = 'C0';
+  run(sim, 'git switch dev'); commitFile(sim, 'dev.txt', 'dev\n');
   run(sim, 'git switch main'); run(sim, 'git switch -c test01'); commitFile(sim, 'test.txt', 'test\n');
   run(sim, 'git switch main'); commitFile(sim, 'main.txt', 'main\n');
   assertLabelsClear(view, sim.state);
@@ -279,7 +283,7 @@ test('根提交挂 origin/main 且右侧分为三支：标签与提交线、其�
 test('九类场景和跨层合并：长名称、多层标签及 HEAD 说明均不被连线穿过', () => {
   const view = renderer(false);
   for (const scene of Object.keys(SCENES)) assertLabelsClear(view, new Simulator(scene).state);
-  const sim = new Simulator('basic'); run(sim, 'git branch dev');
+  const sim = new Simulator('basic');
   for (let i = 0; i < 4; i++) commitFile(sim, 'main.txt', String(i));
   run(sim, 'git switch dev'); commitFile(sim, 'dev.txt', 'dev');
   run(sim, 'git branch very-long-branch-name-for-label-clearance');
@@ -290,9 +294,9 @@ test('九类场景和跨层合并：长名称、多层标签及 HEAD 说明均�
 /** 按截图构造不等长分支；旋转后的镜像历史确保绕行策略不偏向固定一侧。 */
 function unevenMerge(longOnLeft) {
   const sim = new Simulator('basic');
-  run(sim, 'git switch -c ' + (longOnLeft ? 'dev' : 'topic'));
+  run(sim, longOnLeft ? 'git switch dev' : 'git switch -c topic');
   commitFile(sim, longOnLeft ? 'dev.txt' : 'topic.txt', '1\n');
-  run(sim, 'git switch main'); run(sim, 'git switch -c ' + (longOnLeft ? 'topic' : 'dev'));
+  run(sim, 'git switch main'); run(sim, longOnLeft ? 'git switch -c topic' : 'git switch dev');
   commitFile(sim, longOnLeft ? 'topic.txt' : 'dev.txt', '1\n');
   if (longOnLeft) run(sim, 'git switch dev');
   commitFile(sim, 'dev.txt', '2\n'); run(sim, 'git push -u origin dev');
@@ -330,7 +334,7 @@ function assertRoutesClear(view, state) {
 
 for (const count of [1, 2, 3, 5, 8]) test('可快进历史使用 --no-ff 后主线与功能线分开，推送前后均无交叉：提交数=' + count, () => {
   const sim = new Simulator(), view = renderer(true);
-  run(sim, 'git switch -c dev'); run(sim, 'git push -u origin dev');
+  run(sim, 'git switch dev'); run(sim, 'git push -u origin dev');
   const feature = [];
   for (let i = 0; i < count; i++) feature.push(commitFile(sim, 'dev.txt', String(i)));
   run(sim, 'git push'); run(sim, 'git switch main'); run(sim, 'git merge --no-ff origin/dev');
@@ -350,7 +354,7 @@ for (const count of [1, 2, 3, 5, 8]) test('可快进历史使用 --no-ff 后主�
 
 test('连续与嵌套的 --no-ff 合并复用主线且内层功能线独立，删除引用和切换 HEAD 不改变通道', () => {
   const sim = new Simulator(), view = renderer(true);
-  run(sim, 'git switch -c dev');
+  run(sim, 'git switch dev');
   commitFile(sim, 'dev.txt', '1');
   run(sim, 'git switch -c feature');
   commitFile(sim, 'feature.txt', '1'); commitFile(sim, 'feature.txt', '2');
@@ -362,7 +366,7 @@ test('连续与嵌套的 --no-ff 合并复用主线且内层功能线独立，�
   run(sim, 'git switch main'); run(sim, 'git merge --no-ff dev');
   const layout = assertRoutesClear(view, sim.state);
   assert.equal(layout.positions.get(sim.headId()).y, layout.positions.get(firstMerge).y);
-  run(sim, 'git branch -d feature'); run(sim, 'git branch -d dev');
+  run(sim, 'git push origin dev'); run(sim, 'git branch -d feature'); run(sim, 'git branch -d dev');
   // 标签数量变化可以收回横向留白，历史的上下通道仍应保持不变。
   for (const [id, point] of layout.positions) assert.equal(view.graph.layout(sim.state).positions.get(id).y, point.y);
   assertRoutesClear(view, sim.state);
@@ -373,7 +377,7 @@ test('连续与嵌套的 --no-ff 合并复用主线且内层功能线独立，�
 
 test('功能分支在强制合并后继续提交仍沿用侧线，带长标签再次合并时避开所有指针', () => {
   const sim = new Simulator(), view = renderer(true);
-  run(sim, 'git switch -c dev');
+  run(sim, 'git switch dev');
   const first = commitFile(sim, 'dev.txt', '1');
   run(sim, 'git switch main'); run(sim, 'git merge --no-ff dev');
   run(sim, 'git switch dev');
