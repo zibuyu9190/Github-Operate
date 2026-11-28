@@ -26,8 +26,8 @@
   const checkName = value => ({ success: '通过', failure: '失败', pending: '等待结果' })[value] || value;
 
   class View {
-    constructor({ platform, readActor, readBranch, switchActor, onAction, beforeOpen, onCommand, onUndo, canUndo }) {
-      Object.assign(this, { platform, readActor, readBranch, switchActor, onAction, beforeOpen, onCommand, onUndo, canUndo });
+    constructor({ platform, readActor, readBranch, switchActor, onAction, beforeOpen, onCommand, onUndo, canUndo, readUndo }) {
+      Object.assign(this, { platform, readActor, readBranch, switchActor, onAction, beforeOpen, onCommand, onUndo, canUndo, readUndo });
       this.selected = null; this.tab = 'conversation'; this.creating = false; this.draftBuckets = {}; this.composeBuckets = {};
       this.trigger = button('PR 审核', () => this.open(), 'button quiet');
       this.trigger.id = 'pr-open'; this.trigger.setAttribute('aria-controls', 'pr-dialog'); this.trigger.setAttribute('aria-haspopup', 'dialog');
@@ -42,6 +42,8 @@
       this.identity.addEventListener('change', () => { switchActor(this.identity.value); this.update(); });
       this.undo = button('撤销上一步', () => onUndo());
       this.undo.id = 'pr-undo';
+      this.undoPreview = make('p', 'pr-undo-preview'); this.undoPreview.id = 'pr-undo-preview';
+      this.undo.setAttribute('aria-describedby', this.undoPreview.id);
       this.closeButton = button('关闭', () => this.dialog.close());
       header.append(title, label('当前身份', this.identity), this.undo, this.closeButton);
       this.feedback = make('p', 'pr-feedback'); this.feedback.id = 'pr-feedback'; this.feedback.setAttribute('role', 'status');
@@ -81,13 +83,13 @@
         event.preventDefault();
         const result = this.act('create', { title: this.title.value, body: this.body.value, source: this.source.value, target: this.target.value, draft: this.draft.checked }, '创建 PR');
         if (result.ok) {
-          this.selected = this.platform.data.requests.at(-1).id; this.creating = false; this.compose = {};
+          this.selected = result.requestId; this.creating = false; this.compose = {}; this.tab = 'conversation';
           this.filter.value = 'open'; this.update();
         }
       });
       this.detail = make('section', 'pr-detail'); this.detail.id = 'pr-detail';
       this.main.append(this.form, this.detail); layout.append(sidebar, this.main);
-      this.dialog.append(header, settings, guide, this.feedback, layout);
+      this.dialog.append(header, this.undoPreview, settings, guide, this.feedback, layout);
       this.dialog.addEventListener('close', () => this.trigger.focus({ preventScroll: true }));
       this.dialog.addEventListener('click', event => {
         if (event.target !== this.dialog) return;
@@ -132,18 +134,27 @@
     }
 
     act(action, payload, caption) {
-      const request = this.platform.data.requests.find(item => item.id === this.selected);
+      const scoped = !['protection', 'create'].includes(action);
+      const request = scoped && this.platform.data.requests.find(item => item.id === this.selected);
       const version = request ? { head: request.head, base: request.base } : null;
-      const result = this.onAction(action, { id: this.selected, ...payload, version }, caption);
+      const result = this.onAction(action, scoped ? { id: this.selected, ...payload, version } : payload, caption);
       this.feedback.textContent = result.output;
       this.feedback.classList.toggle('error', !result.ok);
       return result;
     }
 
-    fieldDraft(key, caption, maximum = 2000) {
+    /** 撤销回到模态窗口时保留可操作焦点；关闭窗口的撤销由主终端接管反馈。 */
+    announceUndo(message) {
+      if (!this.dialog.open) return false;
+      this.feedback.textContent = message; this.feedback.classList.remove('error');
+      (this.undo.disabled ? this.closeButton : this.undo).focus({ preventScroll: true });
+      return true;
+    }
+
+    fieldDraft(key, caption, maximum = 2000, storageKey = key) {
       const field = input('textarea', 'pr-' + key, maximum);
-      field.value = this.drafts[key] || '';
-      field.addEventListener('input', () => { this.drafts[key] = field.value; });
+      field.value = this.drafts[storageKey] || '';
+      field.addEventListener('input', () => { this.drafts[storageKey] = field.value; });
       return { field, group: label(caption, field) };
     }
 
@@ -154,6 +165,8 @@
       this.identity.value = actor; this.protection.checked = data.protected; this.protection.disabled = actor !== 'integrator';
       this.protectionNote.textContent = actor !== 'integrator' ? '切换合并负责人配置保护。' : 'PR 合并始终要求审核、讨论解决、版本同步及检查通过。';
       this.undo.disabled = !this.canUndo();
+      this.undo.title = this.readUndo();
+      this.undoPreview.textContent = this.undo.title;
       if (!this.dialog.open) return;
       const requests = data.requests.filter(request => this.filter.value === 'all' || request.status === this.filter.value).slice().reverse();
       this.list.replaceChildren(...requests.map(request => {
@@ -194,7 +207,7 @@
         if (!view.mergeBase) { this.detail.append(make('p', '', '来源或目标已删除，无法查看当前差异。')); return; }
         const diff = make('div', 'pr-diff'); diff.id = 'pr-diff';
         const remote = this.platform.sim.state.remote, source = remote.commits[request.head];
-        root.GitGraphViewer.renderCommit(diff, { ...source, parents: [view.mergeBase] }, { commits: remote.commits, remote });
+        root.GitGraphViewer.renderCommit(diff, source, { commits: remote.commits, remote }, { compareBase: view.mergeBase });
         this.detail.append(make('p', 'pr-muted', '差异：共同祖先 ' + view.mergeBase + ' → 来源 ' + request.head + '；用于审核本功能引入的修改。'), diff);
         return;
       }
@@ -246,6 +259,9 @@
         section.append(make('p', 'pr-review-state', actorName(review.actor) + ' · ' + caption + ' · ' + review.head + (review.body ? '：' + review.body : '')));
       }
       if (!latest.size) section.append(make('p', 'pr-muted', '尚无正式审核结论。'));
+      for (const review of request.reviews.filter(item => item.decision === 'comment')) {
+        section.append(make('p', 'pr-description pr-review-comment', actorName(review.actor) + ' · 仅评论 · ' + review.head + '：' + review.body));
+      }
       if (mutable) {
         const review = this.fieldDraft('review-body', '审核意见');
         section.append(review.group);
@@ -279,12 +295,20 @@
       const comment = this.fieldDraft('comment-body', '新增讨论');
       const file = input('select', 'pr-comment-path'), line = input('input', 'pr-comment-line');
       options(file, [['', '整体讨论'], ...view.files.map(path => [path, path])], this.drafts['comment-path']);
-      file.addEventListener('change', () => { this.drafts['comment-path'] = file.value; });
       line.type = 'number'; line.min = '1'; line.value = this.drafts['comment-line'] || '';
+      // 失效文件回退到整体讨论时同步清理旧位置，避免残留行号使下一次讨论无故失败。
+      const syncPosition = () => {
+        this.drafts['comment-path'] = file.value; line.disabled = !file.value;
+        if (line.disabled) { line.value = ''; delete this.drafts['comment-line']; }
+      };
+      syncPosition(); file.addEventListener('change', syncPosition);
       line.addEventListener('input', () => { this.drafts['comment-line'] = line.value; });
       section.append(comment.group, label('文件位置（可选）', file), label('新 / 旧文件行号（可选）', line), button('发起需解决的讨论', () => {
         const result = this.act('comment', { body: comment.field.value, path: file.value, line: line.value, thread: true }, '新增审核讨论');
-        if (result.ok) { this.drafts['comment-body'] = ''; this.update(); }
+        if (result.ok) {
+          for (const key of ['comment-body', 'comment-path', 'comment-line']) delete this.drafts[key];
+          this.update();
+        }
       }));
     }
 
@@ -300,10 +324,15 @@
       const run = button('运行模拟检查', () => this.act('checks', {}, '运行模拟检查')); run.id = 'pr-run-checks'; run.disabled = request.draft;
       section.append(run);
       if (check?.business === 'pending') {
-        const report = this.fieldDraft('check-report', '模拟测试记录（必填，例如检查场景及预期结果）');
+        // 报告草稿绑定具体运行，其他身份重跑或版本更新后不能把旧记录带到新检查。
+        const reportKey = 'check-report-' + check.token;
+        const report = this.fieldDraft('check-report', '模拟测试记录（必填，例如检查场景及预期结果）', 2000, reportKey);
         section.append(report.group);
         for (const [outcome, caption] of [['success', '模拟测试通过'], ['failure', '模拟测试失败']]) {
-          const complete = button(caption, () => this.act('check-result', { token: check.token, outcome, report: report.field.value }, caption));
+          const complete = button(caption, () => {
+            const result = this.act('check-result', { token: check.token, outcome, report: report.field.value }, caption);
+            if (result.ok) { delete this.drafts[reportKey]; this.update(); }
+          });
           complete.id = 'pr-check-' + outcome; section.append(complete);
         }
       }
@@ -324,7 +353,7 @@
       merge.id = 'pr-merge'; merge.disabled = !status.canMerge; section.append(merge);
       const guide = make('details', 'pr-sync-guide'); guide.append(make('summary', '', '需要同步功能分支或处理冲突？'));
       guide.append(make('p', 'pr-muted', '回到作者仓库，在功能分支同步目标。已发布的分支建议 merge；解决冲突后 add、commit 再 push。下列按钮只填命令。'));
-      for (const command of ['git fetch origin', 'git switch ' + JSON.stringify(request.source), 'git merge ' + JSON.stringify('origin/' + request.target), 'git push']) {
+      for (const command of ['git fetch origin', 'git switch ' + root.GitCommandAssist.quote(request.source), 'git merge ' + root.GitCommandAssist.quote('origin/' + request.target), 'git push']) {
         guide.append(button(command, () => { this.dialog.close(); this.onCommand(command, request.author); }));
       }
       section.append(guide); this.detail.append(section);

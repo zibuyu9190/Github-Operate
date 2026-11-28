@@ -86,7 +86,12 @@
     onAction: runPlatformAction,
     onCommand: (command, actor) => { if (switchEditorMode(actor)) fillCommand(command); },
     onUndo: undoCommand,
-    canUndo: () => commandUndos.length > 0
+    canUndo: () => commandUndos.length > 0,
+    readUndo: () => {
+      const last = commandUndos.at(-1);
+      return last ? '下一步撤销：' + roles[last.actor].button + ' · ' + last.command +
+        (last.snapshot.prView?.open ? '' : '；撤销后将关闭 PR 窗口。') : '暂无可撤销的操作';
+    }
   }) : null;
   if (!prReady) {
     const instruction = location.protocol === 'file:'
@@ -314,7 +319,9 @@
       history: [], historyIndex: 0, draft: '', input: '', scroll: 0,
       entries: [
         node('div', 'welcome-title', roles[mode].button + '命令终端'),
-        node('p', 'terminal-welcome', mode === 'integrator' ? integrationHint : '编辑后依次 add、commit、push。commit 保存到协作者本地；push 后共享远程才更新。')
+        node('p', 'terminal-welcome', sim.state.pullRequests?.protected
+          ? 'main / dev 已受保护。请推送功能分支，其他身份审核后由合并负责人通过 PR 合入。'
+          : mode === 'integrator' ? integrationHint : '编辑后依次 add、commit、push。commit 保存到协作者本地；push 后共享远程才更新。')
       ]
     });
     message();
@@ -565,12 +572,14 @@
     const snapshot = capturePractice(), graphBefore = structuredClone(graphState());
     const branch = graphState().head.branch;
     const result = prPlatform.execute(editorMode, action, payload);
-    const label = 'PR' + (payload.id ? ' #' + payload.id : '') + ' · ' + caption;
+    const requestId = result.requestId || payload.id;
+    const label = (action === 'protection' ? 'PR 平台' : 'PR' + (requestId ? ' #' + requestId : '')) + ' · ' + caption;
     terminalEntry(label, result.output, result, editorMode, branch);
     recordCommandUndo(snapshot, label);
     render(result.ok);
     updateExplanation(result, label);
-    if (result.ok) replayController.setResult({ ...result, graphBefore, graphAfter: structuredClone(graphState()) });
+    // 审核、评论和检查不改变提交图，保留上一条有意义的图形回放。
+    if (result.ok && ['merge', 'delete-source'].includes(action)) replayController.setResult({ ...result, graphBefore, graphAfter: structuredClone(graphState()) });
     return result;
   }
 
@@ -595,6 +604,7 @@
     if (!entry) return;
     restorePractice(entry.snapshot);
     commandUndoStatus.textContent = '已撤销' + roles[entry.actor].button + '的 ' + entry.command + '，恢复执行前的练习。';
+    if (prView?.announceUndo(commandUndoStatus.textContent)) return;
     $('command').focus({ preventScroll: true });
   }
 
@@ -817,12 +827,14 @@
 
     const context = workspace.commandContext(sim);
     const pending = workspace.pending;
+    const protectedPush = context.state.pullRequests?.protected && ['main', 'dev'].includes(context.upstream || remoteBranch);
     // 领先和落后数量只在仓库状态栏按本地 origin/* 显示。此处提示尚未获取的共享远程更新。
     const needsFetch = Boolean(context.upstream && context.actual !== workspace.tracking[context.upstream]);
     let guidance;
     if (pending?.type === 'stash') guidance = 'stash 恢复冲突：编辑后 add，记录仍保留。';
     else if (pending) guidance = '正在 ' + pending.type + '：解决冲突并暂存后执行 ' + pending.type + ' --continue，也可 --abort。';
     else if (!remoteBranch) guidance = '可用 switch -c 新分支保存提交。';
+    else if (protectedPush) guidance = '目标分支受保护，请在功能分支提交并推送，再通过 PR 审核合入。';
     else if (!context.upstream) guidance = '未设置上游，可以推送并关联当前分支。';
     else if (needsFetch) guidance = '共享远程有更新，请先 fetch。';
     else if (context.behind) guidance = '请先把上游的改动合入当前分支。';
@@ -841,8 +853,9 @@
     stageRemoteFile.disabled = !path;
     stageRemoteAll.disabled = !files.length;
     submitRemote.disabled = Boolean(pending) || !files.some(file => file.staged);
-    pushRemote.disabled = Boolean(pending) || !remoteBranch || (Boolean(context.upstream) && !context.ahead);
-    pushRemote.textContent = context.upstream ? '推送到远程 ' + context.upstream : '推送并关联 ' + (remoteBranch || '分支');
+    pushRemote.disabled = Boolean(protectedPush) || Boolean(pending) || !remoteBranch || (Boolean(context.upstream) && !context.ahead);
+    pushRemote.textContent = protectedPush ? '目标受保护 · 请通过 PR 合入' : context.upstream ? '推送到远程 ' + context.upstream : '推送并关联 ' + (remoteBranch || '分支');
+    if (protectedPush) remoteCommandHint.textContent = guidance;
     reloadRemote.disabled = Boolean(pending);
     remoteMessage.value = session.message;
     renderConflict(context.state, path);
@@ -1258,6 +1271,7 @@
     commandUndoStatus.textContent = '';
     renderCommandUndo();
     clearCommandHistory();
+    prView?.update();
   });
 
   loadScene('basic');

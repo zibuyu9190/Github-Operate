@@ -30,6 +30,69 @@ function fixture() {
   return { sim, platform, run, act, feature, create, ready };
 }
 
+test('外部合并冻结审核范围，后续推送及删除来源不会清空已合并 PR 的文件和提交', () => {
+  const f = fixture(); f.feature(); const id = f.create();
+  const before = f.platform.inspect(f.platform.request(id));
+  f.run('git switch dev'); f.run('git merge --no-ff feature-order'); f.run('git push'); f.platform.sync();
+  const request = f.platform.request(id), merged = f.platform.inspect(request);
+  assert.equal(request.status, 'merged');
+  assert.deepEqual(merged.files, before.files);
+  assert.deepEqual(merged.commits.map(item => item.id), before.commits.map(item => item.id));
+  f.sim.simulateRemote('dev'); f.platform.sync(); f.act('delete-source', { id });
+  assert.deepEqual(f.platform.inspect(f.platform.request(id)).files, before.files);
+});
+
+test('已经通过外部路径合入目标的已关闭 PR 拒绝重开，失败不污染状态或时间线', () => {
+  const f = fixture(); f.feature(); const id = f.create(); f.act('close', { id }, 'local');
+  f.run('git switch dev'); f.run('git merge --no-ff feature-order'); f.run('git push');
+  const before = f.sim.snapshot();
+  const result = f.act('reopen', { id }, 'local', false);
+  assert.match(result.output, /已合入.*不能重新打开/);
+  assert.deepEqual(f.sim.snapshot(), before);
+});
+
+test('重开事件先于关闭期间的分支更新，同时变动的来源和目标均记录', () => {
+  const f = fixture(); f.feature(); const id = f.create(); f.act('close', { id }, 'local');
+  f.sim.simulateRemote('feature-order'); f.sim.simulateRemote('dev');
+  const start = f.platform.request(id).timeline.length;
+  f.act('reopen', { id }, 'local');
+  const events = f.platform.request(id).timeline.slice(start).map(item => item.message);
+  assert.match(events[0], /重新打开/);
+  assert.ok(events.some(item => item.includes('来源分支更新')));
+  assert.ok(events.some(item => item.includes('目标分支更新')));
+});
+
+test('目标删除后重建的外部合并保留最后有效审核基线，事件不输出 null', () => {
+  const f = fixture(); f.feature(); const id = f.create();
+  delete f.sim.state.remote.branches.dev; f.platform.sync();
+  f.sim.state.remote.branches.dev = f.sim.state.remote.branches['feature-order']; f.platform.sync();
+  const request = f.platform.request(id);
+  assert.equal(request.status, 'merged');
+  assert.deepEqual(f.platform.inspect(request).files, ['order.txt']);
+  assert.ok(request.timeline.some(item => item.message.includes('目标分支更新：已删除 → C3')));
+  assert.ok(!request.timeline.some(item => item.message.includes('null')));
+});
+
+test('行号按值校验并准确提示，数字 0 与非法输入不能混淆为缺少文件', () => {
+  const f = fixture(); f.feature(); const id = f.create();
+  for (const line of ['0', 0, 'abc', -1, '1.5', true]) {
+    const before = f.sim.snapshot();
+    assert.match(f.act('comment', { id, body: '非法位置', path: 'order.txt', line }, 'remote', false).output, /行号必须是正整数/);
+    assert.deepEqual(f.sim.snapshot(), before);
+  }
+  assert.match(f.act('comment', { id, body: '缺少文件', line: '1' }, 'remote', false).output, /行号需要配合文件路径/);
+  f.act('comment', { id, body: '正确位置', path: 'order.txt', line: 1 }, 'remote');
+});
+
+test('平台操作返回实际 PR 编号，编辑省略说明时接受空说明', () => {
+  const f = fixture(); f.feature();
+  const result = f.act('create', { title: '第一份', source: 'feature-order', target: 'dev' }, 'local');
+  assert.equal(result.requestId, 1);
+  f.act('edit', { id: result.requestId, title: '只改标题' }, 'local');
+  assert.equal(f.platform.request(1).body, '');
+  assert.equal(f.act('protection', { enabled: true }).requestId, undefined);
+});
+
 test('创建 PR 只读取远程提交；拒绝未推送、无改动、同分支和重复申请', () => {
   const f = fixture();
   f.run('git switch -c unpublished');

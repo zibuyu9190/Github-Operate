@@ -68,6 +68,128 @@ async function checks(page) {
   await page.locator('#pr-check-success').click();
 }
 
+test('桌面 PR 必须能用真实滚轮到达检查与合并，自动点击不能代替滚动验收', async t => {
+  const page = await open(t, { width: 1366, height: 768 });
+  await feature(page); await create(page);
+  const dialog = page.locator('#pr-dialog'), box = await dialog.boundingBox();
+  await page.mouse.move(box.x + box.width * .75, box.y + 300);
+  await page.mouse.wheel(0, 650);
+  await page.waitForFunction(() => document.querySelector('#pr-dialog').scrollTop > 0, undefined, { timeout: 1500 });
+  await page.mouse.wheel(0, 650);
+  await page.waitForFunction(() => {
+    const dialog = document.querySelector('#pr-dialog').getBoundingClientRect();
+    const button = document.querySelector('#pr-merge').getBoundingClientRect();
+    const header = document.querySelector('.pr-header').getBoundingClientRect();
+    return button.top >= header.bottom && button.bottom <= dialog.bottom;
+  }, undefined, { timeout: 1500 });
+  await dialog.screenshot({ path: path.join(scratch, 'pr-review-wheel-desktop.png') });
+});
+
+test('PR 多提交差异显示共同祖先，保留真实父提交；新建 PR 回到讨论页且日志归属准确', async t => {
+  const page = await open(t);
+  await feature(page);
+  await page.locator('#file-editor').fill('订单第二版\n');
+  for (const text of ['git add hello.txt', 'git commit -m "第二版"', 'git push']) await command(page, text);
+  await create(page);
+  await page.getByRole('button', { name: '文件变化（1）', exact: true }).click();
+  const diff = await page.locator('#pr-diff').textContent();
+  assert.match(diff, /相对共同祖先 C2/);
+  assert.doesNotMatch(diff, /相对第一父提交 C2|父提交：C2/);
+  assert.deepEqual((await state(page)).remote.commits.C4.parents, ['C3']);
+  await page.locator('#pr-new').click();
+  await page.locator('#pr-create-title').fill('发布到 main');
+  await page.locator('#pr-target').selectOption('main');
+  await page.locator('#pr-create-form').evaluate(form => form.requestSubmit());
+  assert.equal(await page.locator('#pr-review-body').isVisible(), true);
+  await role(page, 'integrator'); await page.locator('#pr-protection').check();
+  assert.doesNotMatch(await page.locator('#pr-undo').getAttribute('title'), /PR #2/);
+  await close(page);
+  const logs = await page.locator('#terminal').textContent();
+  assert.match(logs, /PR 平台 · 设置分支保护/);
+  await page.locator('#terminal-local').click();
+  assert.match(await page.locator('#terminal').textContent(), /PR #2 · 创建 PR/);
+});
+
+test('讨论位置和模拟检查报告提交后清空；仅评论立即可见，整体讨论禁用行号', async t => {
+  const page = await open(t);
+  await feature(page); await create(page); await role(page, 'remote');
+  await page.locator('#pr-review-body').fill('只评论，不代表批准');
+  await page.locator('#pr-review-comment').click();
+  assert.match(await page.locator('.pr-review-comment').textContent(), /只评论，不代表批准/);
+  await page.locator('#pr-comment-body').fill('核实第一行');
+  await page.locator('#pr-comment-path').selectOption('hello.txt');
+  await page.locator('#pr-comment-line').fill('1');
+  await page.getByRole('button', { name: '发起需解决的讨论' }).click();
+  assert.equal(await page.locator('#pr-comment-path').inputValue(), '');
+  assert.equal(await page.locator('#pr-comment-line').inputValue(), '');
+  assert.equal(await page.locator('#pr-comment-line').isDisabled(), true);
+  await page.locator('#pr-run-checks').click();
+  await page.locator('#pr-check-report').fill('旧失败说明');
+  await page.locator('#pr-check-failure').click();
+  await page.locator('#pr-run-checks').click();
+  assert.equal(await page.locator('#pr-check-report').inputValue(), '');
+});
+
+test('来源更新移除原变更文件时清理讨论位置，不同身份重跑也不复用旧检查草稿', async t => {
+  const page = await open(t);
+  await feature(page); await create(page); await role(page, 'remote');
+  await page.locator('#pr-comment-body').fill('整体修改需要说明');
+  await page.locator('#pr-comment-path').selectOption('hello.txt');
+  await page.locator('#pr-comment-line').fill('1');
+  await page.locator('#pr-run-checks').click();
+  await page.locator('#pr-check-report').fill('旧运行尚未提交的报告');
+  await role(page, 'integrator'); await page.locator('#pr-run-checks').click();
+  await role(page, 'remote');
+  assert.equal(await page.locator('#pr-check-report').inputValue(), '');
+  await close(page); await page.locator('#terminal-local').click();
+  const original = (await state(page)).remote.commits.C2.tree['hello.txt'];
+  await page.locator('#file-editor').fill(original);
+  for (const text of ['git add hello.txt', 'git commit -m "恢复文件"', 'git push']) await command(page, text);
+  await page.locator('#pr-open').click(); await role(page, 'remote');
+  assert.equal(await page.locator('#pr-comment-path').inputValue(), '');
+  assert.equal(await page.locator('#pr-comment-line').inputValue(), '');
+  assert.equal(await page.locator('#pr-comment-line').isDisabled(), true);
+  await page.getByRole('button', { name: '发起需解决的讨论' }).click();
+  const comment = (await state(page)).pullRequests.requests[0].comments.at(-1);
+  assert.equal(comment.body, '整体修改需要说明'); assert.equal(comment.path, ''); assert.equal(comment.line, null);
+});
+
+test('弹窗撤销预览标明跨身份目标及关闭影响，栈空时保持模态焦点并反馈，pagehide 同步清理', async t => {
+  const page = await open(t);
+  await command(page, 'git status');
+  await page.locator('#pr-open').click();
+  assert.match(await page.locator('#pr-undo').getAttribute('title'), /git status.*关闭 PR/);
+  await page.locator('#pr-undo').click();
+  assert.equal(await page.locator('#pr-dialog').isHidden(), true);
+  await page.locator('#pr-open').click(); await role(page, 'integrator');
+  await page.locator('#pr-protection').check();
+  await page.locator('#pr-undo').click();
+  assert.equal(await page.locator('#pr-undo').isDisabled(), true);
+  assert.match(await page.locator('#pr-feedback').textContent(), /已撤销.*设置分支保护/);
+  assert.equal(await page.evaluate(() => document.querySelector('#pr-dialog').contains(document.activeElement)), true);
+  await page.locator('#pr-protection').check();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  assert.equal(await page.locator('#pr-undo').isDisabled(), true);
+});
+
+test('平台元数据操作不覆盖提交重播，保护后的推荐和按钮引导 PR', async t => {
+  const page = await open(t);
+  await feature(page);
+  await create(page); await role(page, 'integrator'); await page.locator('#pr-protection').check();
+  await close(page);
+  await page.locator('#file-editor').fill('负责人在受保护分支的本地修改\n');
+  await command(page, 'git add hello.txt'); await command(page, 'git commit -m "本地修改"');
+  assert.equal(await page.locator('#remote-push').isDisabled(), true);
+  assert.match(await page.locator('#remote-push').textContent(), /受保护/);
+  assert.doesNotMatch(await page.locator('#quick-commands').textContent(), /git push/);
+  await page.locator('#pr-open').click(); await page.locator('#pr-protection').uncheck(); await close(page);
+  assert.equal(await page.locator('#remote-push').isEnabled(), true);
+  await page.locator('#replay').click();
+  // commit 的前一帧没有 C4；保护开关的两帧都有 C4，能区分重播是否被元数据操作覆盖。
+  assert.equal(await page.locator('#graph .commit-node[aria-label^="C4 "]').count(), 0);
+  await page.locator('#replay').click();
+});
+
 test('完整 PR 流程：草稿、文件差异、行讨论、修改要求、推送重审、检查、保护和平台合并撤销', async t => {
   const page = await open(t);
   await feature(page); await create(page, true);

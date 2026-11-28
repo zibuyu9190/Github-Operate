@@ -9,6 +9,24 @@ const suggestions = (sim, text, caret = text.length) => complete(text, caret, co
 const commands = sim => recommend(context(sim)).map(row => row.command);
 const run = (sim, text) => assert.equal(sim.execute(text).ok, true, text);
 
+test('分支保护按实际推送目标约束推荐，负责人不再被引导向公共分支直接集成并推送', () => {
+  for (const mode of ['local', 'remote', 'integrator']) {
+    const sim = new Simulator(); sim.state.pullRequests = { protected: true };
+    sim.editFile('hello.txt', '本地新提交\n'); run(sim, 'git add .'); run(sim, 'git commit -m "本地修改"');
+    let rows = recommend({ ...context(sim), mode });
+    assert.ok(!rows.some(item => item.command.startsWith('git push')));
+    assert.ok(rows.some(item => item.command.startsWith('git switch -c') && item.description.includes('PR')));
+    assert.match(usage('git push', { ...context(sim), mode }), /受保护.*PR/);
+    assert.match(usage('git commit', { ...context(sim), mode }), /受保护.*PR/);
+    run(sim, 'git switch -c feature-order');
+    // 首次发布功能分支仍可推送；上游别名指向受保护分支时也不能被误引导直推。
+    assert.ok(recommend({ ...context(sim), mode }).some(item => item.command === 'git push -u origin feature-order'));
+    sim.state.upstreams['feature-order'] = 'dev';
+    rows = recommend({ ...context(sim), mode });
+    assert.ok(!rows.some(item => item.command.startsWith('git push')));
+  }
+});
+
 test('补全支持带 git 前缀与省略前缀，且不会改动仓库', () => {
   const sim = new Simulator(), before = sim.snapshot();
   assert.equal(suggestions(sim, 'git sta')[0].value, 'git status ');

@@ -76,22 +76,25 @@
   }
 
   class GraphViewer {
-    /** 主页面与放大图共用差异视图；合并提交以第一父提交为基准，新增/删除同时用文字和颜色标明。 */
-    static renderCommit(container, commit, state) {
+    /** 默认比较真实第一父提交；PR 可指定共同祖先作为比较基线，不改写来源提交的父子关系。 */
+    static renderCommit(container, commit, state, { compareBase } = {}) {
       const make = (tag, className, text) => {
         const item = document.createElement(tag);
         item.className = className;
         if (text !== undefined) item.textContent = text;
         return item;
       };
-      const parentId = commit.parents[0];
+      const comparingPR = compareBase !== undefined;
+      const parentId = comparingPR ? compareBase : commit.parents[0];
       const parent = state.commits[parentId] || state.remote.commits[parentId];
       container.replaceChildren(
-        make('p', '', '模拟短 ID：' + commit.hash + ' · 父提交：' + (commit.parents.join('、') || '无（初始提交）'))
+        make('p', '', comparingPR
+          ? 'PR 来源提交：' + commit.id + ' · 模拟短 ID：' + commit.hash
+          : '模拟短 ID：' + commit.hash + ' · 父提交：' + (commit.parents.join('、') || '无（初始提交）'))
       );
 
       if (parentId && !parent) {
-        container.append(make('p', '', '父提交快照不可用，请查看完整文件快照。'));
+        container.append(make('p', '', (comparingPR ? '共同祖先' : '父提交') + '快照不可用，请查看完整文件快照。'));
       } else {
         const baseline = parent?.tree || {};
         // 文件名可能与对象原型属性同名，只读取快照中实际存在的文件。
@@ -104,7 +107,7 @@
           make(
             'p',
             'commit-diff-legend',
-            '本次改动 · ' + (parentId ? '相对第一父提交 ' + parentId : '相对空仓库') + ' · 旧 / 新行号 · + 新增 / − 删除 · 白色为未修改上下文'
+            (comparingPR ? 'PR 整体改动 · 相对共同祖先 ' + parentId : '本次改动 · ' + (parentId ? '相对第一父提交 ' + parentId : '相对空仓库')) + ' · 旧 / 新行号 · + 新增 / − 删除 · 白色为未修改上下文'
           )
         );
         if (!changed.length) {

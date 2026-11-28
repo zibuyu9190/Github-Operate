@@ -1,12 +1,14 @@
 /* 启动时检测样式是否实际生效；部分浏览器在 CSS 404 后仍创建空 stylesheet 对象。 */
 :root { --git-pr-ui: ready; }
-.pr-dialog { width: min(1180px, 96vw); max-width: 96vw; max-height: 94dvh; padding: 0; border: 1px solid #cbd5e1; border-radius: 14px; color: #172338; background: #f8fafc; }
+/* 整窗显式允许用户滚动；不能依赖自动化 click 的脚本滚动绕过全局 dialog 裁切。 */
+.pr-dialog { width: min(1180px, 96vw); max-width: 96vw; max-height: 94dvh; padding: 0; border: 1px solid #cbd5e1; border-radius: 14px; color: #172338; background: #f8fafc; overflow-y: auto; overscroll-behavior: contain; }
 .pr-dialog::backdrop { background: #0f172ab3; }
 .pr-dialog *, .pr-dialog *::before, .pr-dialog *::after { box-sizing: border-box; }
-.pr-header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #cbd5e1; background: white; }
+.pr-header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #cbd5e1; background: white; }
 .pr-header h2 { flex: 1 1 260px; margin: 0; font-size: 19px; }
 .pr-header .pr-field { display: flex; align-items: center; gap: 8px; }
-.pr-settings, .pr-guide, .pr-feedback { margin: 0; padding: 10px 20px; font-size: 12px; line-height: 1.6; }
+.pr-settings, .pr-guide, .pr-feedback, .pr-undo-preview { margin: 0; padding: 10px 20px; font-size: 12px; line-height: 1.6; }
+.pr-undo-preview { color: #52627b; border-bottom: 1px solid #dbe3ec; overflow-wrap: anywhere; }
 .pr-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; background: #eef2ff; }
 .pr-settings .pr-field { display: flex; flex-direction: row-reverse; align-items: center; gap: 7px; }
 .pr-settings > span, .pr-muted { color: #52627b; font-size: 12px; line-height: 1.7; }
@@ -47,7 +49,7 @@
   .pr-dialog { width: 97vw; max-width: 97vw; max-height: 96dvh; }
   .pr-header { padding: 12px; gap: 8px; }
   .pr-header h2 { font-size: 17px; flex-basis: 100%; }
-  .pr-settings, .pr-guide, .pr-feedback { padding: 10px 12px; }
+  .pr-settings, .pr-guide, .pr-feedback, .pr-undo-preview { padding: 10px 12px; }
   .pr-layout { grid-template-columns: minmax(0, 1fr); }
   .pr-sidebar { border-right: 0; border-bottom: 1px solid #dbe3ec; padding: 12px; }
   .pr-list { max-height: 180px; overflow-y: auto; }

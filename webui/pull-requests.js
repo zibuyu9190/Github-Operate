@@ -5,7 +5,8 @@
     ? require('./simulator.js') : root.GitSimulator;
   const clone = value => JSON.parse(JSON.stringify(value));
   const own = (map, key) => Object.hasOwn(map, key);
-  const same = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every(path => a[path] === b[path]);
+  const textAt = (tree, path) => tree && own(tree, path) ? tree[path] : undefined;
+  const same = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every(path => textAt(a, path) === textAt(b, path));
 
   function text(value, label, maximum, required = true) {
     if (typeof value !== 'string' || value.length > maximum || (required && !value.trim())) {
@@ -38,23 +39,31 @@
       request.timeline.push({ actor, message, timestamp: Date.now() });
     }
 
-    /** 推送只更新开放 PR；审批绑定来源提交与合并基点，检查绑定来源和目标的精确版本。 */
+    /** 推送只更新开放 PR；外部合并冻结合入前的比较范围，保留可供复查的文件与提交历史。 */
     sync() {
       const { branches } = this.sim.state.remote;
       for (const request of this.data.requests.filter(item => item.status === 'open')) {
         const head = own(branches, request.source) ? branches[request.source] : null;
         const base = own(branches, request.target) ? branches[request.target] : null;
-        if (request.head !== head || request.base !== base) {
-          if (request.head !== head) request.reviews.filter(review => review.decision === 'approve').forEach(review => { review.dismissed = true; });
-          this.event(request, null, request.head !== head
-            ? '来源分支更新：' + (request.head || '已删除') + ' → ' + (head || '已删除') + '；旧批准失效，需要重新审核。'
-            : '目标分支更新：' + request.base + ' → ' + (base || '已删除') + '；检查结果已过期。');
-          request.head = head; request.base = base; request.checks = null;
+        const merged = head && base && this.repository().isAncestor(head, base);
+        if (request.head !== head) {
+          request.reviews.filter(review => review.decision === 'approve').forEach(review => { review.dismissed = true; });
+          this.event(request, null, '来源分支更新：' + (request.head || '已删除') + ' → ' + (head || '已删除') + '；旧批准失效，需要重新审核。');
         }
-        if (head && base && this.repository().isAncestor(head, base)) {
+        if (request.base !== base) {
+          this.event(request, null, '目标分支更新：' + (request.base || '已删除') + ' → ' + (base || '已删除') + '；检查结果已过期。');
+        }
+        if (request.head !== head || request.base !== base) request.checks = null;
+        request.head = head;
+        if (merged) {
+          // 目标已经包含来源时，用新目标计算三点差异会得到空集；删除后重建也保留最后可用基线。
+          request.base ||= request.lastBase;
           request.status = 'merged';
           request.merged = { id: base, actor: null, strategy: 'external' };
           this.event(request, null, '来源提交已通过其他路径合入目标分支。');
+        } else {
+          request.base = base;
+          if (base) request.lastBase = base;
         }
       }
     }
@@ -72,7 +81,7 @@
         const baseline = objects[result.mergeBase].tree, source = objects[request.head].tree;
         const baseHistory = repository.ancestors(request.base);
         result.commits = [...repository.ancestors(request.head)].filter(id => !baseHistory.has(id)).map(id => objects[id]).sort((a, b) => a.order - b.order);
-        result.files = [...new Set([...Object.keys(baseline), ...Object.keys(source)])].filter(path => baseline[path] !== source[path]).sort();
+        result.files = [...new Set([...Object.keys(baseline), ...Object.keys(source)])].filter(path => textAt(baseline, path) !== textAt(source, path)).sort();
         const merged = repository.mergeTrees(baseline, objects[request.base].tree, source, request.source);
         result.tree = merged.tree;
         if (Object.keys(merged.conflicts).length) result.conflict = '存在合并冲突：' + Object.keys(merged.conflicts).join('、');
@@ -118,7 +127,8 @@
         if (!own(ACTORS, actor)) throw new Error('无效身份。');
         this.sync();
         const output = this.dispatch(actor, action, payload);
-        return { ok: true, actor, command: { name: 'pr', action }, output, explanation: output, before, after: this.sim.snapshot() };
+        const requestId = action === 'protection' ? undefined : action === 'create' ? this.data.requests.at(-1).id : Number(payload.id);
+        return { ok: true, actor, requestId, command: { name: 'pr', action }, output, explanation: output, before, after: this.sim.snapshot() };
       } catch (error) {
         this.sim.state = before;
         return { ok: false, actor, command: { name: 'pr', action }, output: error.message, explanation: '平台操作未执行，练习状态保持不变。', before, after: before };
@@ -153,16 +163,18 @@
         if (request.status !== 'closed') throw new Error('只有未合并且已关闭的 PR 可以重开。');
         const branches = this.sim.state.remote.branches;
         if (!own(branches, request.source) || !own(branches, request.target)) throw new Error('来源或目标远程分支已删除，无法重开。');
+        if (this.repository().isAncestor(branches[request.source], branches[request.target])) throw new Error('来源提交已合入目标，不能重新打开此 PR；请在新分支继续修改。');
         if (this.data.requests.some(item => item.id !== request.id && item.status === 'open' && item.source === request.source && item.target === request.target)) throw new Error('已有相同来源和目标的开放 PR。');
-        request.status = 'open'; this.sync();
+        request.status = 'open';
         this.event(request, actor, '重新打开 PR。');
+        this.sync();
         return '已重新打开 PR #' + request.id;
       }
       if (request.status !== 'open') throw new Error('PR 已关闭或已合并，不能继续此操作。');
       if (action === 'edit' || action === 'draft' || action === 'close') {
         if (actor !== request.author && actor !== 'integrator') throw new Error('只有作者或合并负责人可以修改 PR 状态。');
         if (action === 'edit') {
-          request.title = text(payload.title, '标题', 160); request.body = text(payload.body, '说明', 4000, false);
+          request.title = text(payload.title, '标题', 160); request.body = text(payload.body ?? '', '说明', 4000, false);
           this.event(request, actor, '更新 PR 标题和说明。');
         } else if (action === 'draft') {
           request.draft = Boolean(payload.draft); this.event(request, actor, request.draft ? '转为草稿。' : '标记为准备好审核。');
@@ -220,7 +232,7 @@
       this.repository().mergeBase(branches[source], branches[target]);
       if (this.data.requests.some(request => request.status === 'open' && request.source === source && request.target === target)) throw new Error('相同来源与目标已有开放 PR，请更新原 PR。');
       const request = { id: this.data.nextId++, title, body, source, target, author: actor, draft: Boolean(payload.draft),
-        status: 'open', head: branches[source], base: branches[target], reviews: [], comments: [], checks: null, timeline: [], merged: null };
+        status: 'open', head: branches[source], base: branches[target], lastBase: branches[target], reviews: [], comments: [], checks: null, timeline: [], merged: null };
       this.data.requests.push(request); this.event(request, actor, '创建' + (request.draft ? '草稿 ' : '') + 'PR。');
       return '已创建 PR #' + request.id + '：' + source + ' → ' + target;
     }
@@ -230,12 +242,13 @@
       const body = text(payload.body, '讨论内容', 2000), path = payload.path || '';
       const view = this.inspect(request);
       if (path && !view.files.includes(path)) throw new Error('请选择当前 PR 中发生变化的文件。');
-      const line = payload.line ? Number(payload.line) : null;
-      if (line && (!Number.isSafeInteger(line) || line < 1)) throw new Error('行号必须是正整数。');
-      if (payload.line && (!path || !line)) throw new Error('行号需要配合文件路径使用。');
-      if (line) {
+      const hasLine = payload.line !== undefined && payload.line !== null && String(payload.line).trim() !== '';
+      const line = hasLine ? Number(payload.line) : null;
+      if (hasLine && (!['number', 'string'].includes(typeof payload.line) || !Number.isSafeInteger(line) || line < 1)) throw new Error('行号必须是正整数。');
+      if (hasLine && !path) throw new Error('行号需要配合文件路径使用。');
+      if (hasLine) {
         const objects = this.sim.state.remote.commits;
-        const contents = [objects[request.head]?.tree[path], objects[view.mergeBase]?.tree[path]];
+        const contents = [textAt(objects[request.head]?.tree, path), textAt(objects[view.mergeBase]?.tree, path)];
         if (!contents.some(content => typeof content === 'string' && line <= (content.match(/[^\n]*\n|[^\n]+$/g) || []).length)) throw new Error('行号超出文件范围。');
       }
       request.comments.push({ id: request.comments.length + 1, actor, body, path, line, head: request.head, thread: Boolean(payload.thread), resolved: false });

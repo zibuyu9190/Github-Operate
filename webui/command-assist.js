@@ -218,13 +218,24 @@
     const parts = tokens(input.trim());
     if (!parts) return '一次输入一条 Git 命令';
     const name = parts[0]?.value === 'git' ? parts[1]?.value : parts[0]?.value;
+    const currentTarget = context.state?.head.branch && (context.state.upstreams[context.state.head.branch] || context.state.head.branch);
+    const protectedCurrent = context.state?.pullRequests?.protected && ['main', 'dev'].includes(currentTarget);
+    if (name === 'commit' && protectedCurrent) return 'commit 只保存本地提交。当前目标受保护，请在功能分支发布，再通过 PR 审核合入。';
+    if (name === 'push' && context.state) {
+      const args = parts.slice(parts[0]?.value === 'git' ? 2 : 1).map(item => item.value).filter(item => !item.startsWith('-'));
+      const source = args[0] === 'origin' && args[1] ? args[1] : context.state.head.branch;
+      const target = args[0] === 'origin' && args[1] ? args[1] : context.state.upstreams[source];
+      if (context.state.pullRequests?.protected && ['main', 'dev'].includes(target)) return '目标分支受保护：请推送功能分支，再通过 PR 审核合入。';
+    }
     if (context.mode === 'remote') {
       if (name === 'commit') return '协作者用法：git ' + catalog.commit[1] + ' · 保存到协作者本地，之后 git push 发布到共享远程';
       if (!Object.hasOwn(catalog, name)) return '协作者与我的本地支持相同命令；switch 切分支，commit 后需要 push';
     }
     if (context.mode === 'integrator') {
       if (name === 'commit') return '合并负责人用法：git ' + catalog.commit[1] + ' · 保存到本地仓库，之后 git push 发布到共享远程';
-      if (!Object.hasOwn(catalog, name)) return '合并负责人：先 fetch，再切到接收改动的分支，合入已发布的功能分支后 push';
+      if (!Object.hasOwn(catalog, name)) return protectedCurrent
+        ? '合并负责人：公共分支受保护，请在 PR 审核中核对改动、讨论及检查后合并'
+        : '合并负责人：先 fetch，再切到接收改动的分支，合入已发布的功能分支后 push';
     }
     return Object.hasOwn(catalog, name) ? '用法：git ' + catalog[name][1] : '输入命令、参数或文件名，按 Tab 自动补全';
   }
@@ -272,19 +283,25 @@
       add('git status', '确认哪些改动已暂存、哪些仍在工作区');
     } else {
       const upstream = state.head.branch ? state.upstreams[state.head.branch] : null, remote = upstream ? state.tracking[upstream] : undefined;
+      const protectedPush = state.pullRequests?.protected && ['main', 'dev'].includes(upstream || state.head.branch);
       const stale = Object.keys(state.remote.branches).some(name => state.remote.branches[name] !== state.tracking[name]);
       if (stale) add('git fetch origin', '远程有新变化，先更新本地 origin/* 引用');
-      if (context.mode === 'integrator') {
+      if (protectedPush) {
+        if (remote && !ancestor(state, remote, current)) add('git merge ' + quote('origin/' + upstream), '先同步已审核合入的上游历史');
+        let branch = 'feature', suffix = 2;
+        while (Object.hasOwn(state.branches, branch)) branch = 'feature-' + suffix++;
+        add('git switch -c ' + quote(branch), '目标受保护，将当前提交保存在功能分支，推送后创建 PR');
+      } else if (context.mode === 'integrator') {
         if (!stale) recommendIntegration(state, current, upstream, add);
       } else {
         if (remote && !ancestor(state, remote, current)) add('git pull --no-rebase origin ' + quote(upstream), '本地缺少远程历史，下载后合并');
-        if (['branches', 'conflict'].includes(scene) && state.branches.bugFix && !ancestor(state, state.branches.bugFix, current)) add('git merge bugFix', '把 bugFix 的改动合并到当前分支');
+        if (!protectedPush && ['branches', 'conflict'].includes(scene) && state.branches.bugFix && !ancestor(state, state.branches.bugFix, current)) add('git merge bugFix', '把 bugFix 的改动合并到当前分支');
         if (scene === 'rebase' && state.head.branch !== 'main' && !ancestor(state, state.branches.main, current)) add('git rebase main', '把当前分支的提交重放到 main 之上');
         if (scene === 'rescue' && state.head.branch === 'main' && state.branches.experiment && !ancestor(state, state.branches.experiment, current) && state.commits[current]?.tree['hello.txt'] !== state.commits[state.branches.experiment]?.tree['hello.txt']) add('git cherry-pick experiment', '仅摘取 experiment 最新提交中的问候修复');
         if (scene === 'reset' && state.commits[current]?.parents.length) add('git reset --soft HEAD~1', '只移动分支指针，观察改动保留在暂存区');
       }
-      if (remote && state.remote.branches[upstream] === remote && current !== remote && ancestor(state, remote, current)) add('git push', '本地有尚未推送的提交，同步到上游');
-      else if (state.head.branch && !upstream) add('git push -u origin ' + quote(state.head.branch), '发布当前分支并设置上游');
+      if (!protectedPush && remote && state.remote.branches[upstream] === remote && current !== remote && ancestor(state, remote, current)) add('git push', '本地有尚未推送的提交，同步到上游');
+      else if (!protectedPush && state.head.branch && !upstream) add('git push -u origin ' + quote(state.head.branch), '发布当前分支并设置上游');
       if (state.stashes.length) add('git stash pop', '恢复最近一份临时改动；冲突时记录会保留');
       add('git log --oneline --graph --all', '观察提交历史与分支指向');
       add('git status', '查看当前分支、文件和同步状态');
@@ -356,7 +373,7 @@
     }
   }
 
-  const api = { complete, recommend, usage, Controller };
+  const api = { complete, recommend, usage, quote, Controller };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GitCommandAssist = api;
 })(globalThis);

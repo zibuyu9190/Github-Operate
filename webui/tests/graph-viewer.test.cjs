@@ -140,6 +140,24 @@ function diffRows(element, kind) {
 
 function changedText(element, kind) { return diffRows(element, kind).map(row => row[2] + ' ' + row[3]); }
 
+test('PR 整体差异显式指定共同祖先，真实父提交不被篡改，普通提交仍按第一父提交显示', () => {
+  const f = fixture(), baseline = f.sim.headId();
+  for (const [file, text] of [['order.txt', '订单\n'], ['cart.txt', '购物车\n']]) {
+    f.sim.editFile(file, text); f.sim.execute('git add .'); f.sim.execute('git commit -m "新增模块"');
+  }
+  const commit = f.sim.state.commits[f.sim.headId()], before = f.sim.snapshot();
+  f.viewer.constructor.renderCommit(f.viewer.content, commit, f.sim.state, { compareBase: baseline });
+  let text = descendants(f.viewer.content).map(item => item.textContent || '').join('\n');
+  assert.match(text, new RegExp('相对共同祖先 ' + baseline));
+  assert.doesNotMatch(text, new RegExp('相对第一父提交 ' + baseline));
+  assert.ok(text.includes('新增 · order.txt')); assert.ok(text.includes('新增 · cart.txt'));
+  assert.deepEqual(f.sim.snapshot(), before);
+  f.viewer.constructor.renderCommit(f.viewer.content, commit, f.sim.state);
+  text = descendants(f.viewer.content).map(item => item.textContent || '').join('\n');
+  assert.match(text, new RegExp('父提交：' + commit.parents[0]));
+  assert.ok(!text.includes('新增 · order.txt'));
+});
+
 test('远程节点优先展示本次新增行，连续提交与 fetch 后均以实际父提交为基准', () => {
   const f = fixture(); f.viewer.open();
   for (let index = 0; index < 2; index++) {
