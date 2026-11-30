@@ -17,7 +17,8 @@ test('桌面成品可离线提交、撤销、复制及审核，重新打开回�
   const env = { ...process.env, TEMP: profile, TMP: profile, TMPDIR: profile, APPDATA: profile, LOCALAPPDATA: profile };
   delete env.ELECTRON_RUN_AS_NODE;
   async function launch() {
-    const application = await electron.launch({ executablePath: executable, args: ['--user-data-dir=' + profile], env });
+    const application = await electron.launch({ executablePath: executable,
+      args: ['--user-data-dir=' + profile, '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost'], env });
     const child = application.process();
     t.after(async () => { if (child.exitCode === null && child.signalCode === null) await application.close(); });
     const page = await application.firstWindow();

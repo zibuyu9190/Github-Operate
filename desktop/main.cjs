@@ -6,11 +6,12 @@ const webRoot = path.join(__dirname, '..', 'webui');
 const home = pathToFileURL(path.join(webRoot, 'index.html')).href;
 const manuals = new Set(['git-scm.com', 'learn.microsoft.com']);
 
-// 页面只需要包内同级的静态文件。虚拟 Git 命令始终在渲染进程内执行。
+// 两端共享 webui 下的静态资源。渲染进程只能访问这个目录，更新网络请求留在主进程。
 function isBundledResource(address) {
   try {
     const file = fileURLToPath(address);
-    return path.dirname(file) === webRoot && /\.(html|css|js)$/i.test(file);
+    const relative = path.relative(webRoot, file);
+    return relative !== '' && !relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative);
   } catch {
     return false;
   }
@@ -57,6 +58,9 @@ app.whenReady().then(async () => {
   });
   await win.loadURL(home);
   win.show();
+  if (app.isPackaged && process.platform === 'win32') {
+    require('./updates.cjs').enableUpdates(win);
+  }
 }).catch(error => {
   require('electron').dialog.showErrorBox('Git 图解实验室启动失败', error.message);
   app.exit(1);

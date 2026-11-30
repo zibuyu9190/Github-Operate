@@ -1,13 +1,8 @@
-name: Deploy Git Playground to GitHub Pages
+name: 发布正式版网页
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - 'webui/**'
-      - '!webui/tests/**'
-      - '.github/workflows/pages.yml'
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -21,31 +16,38 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Prepare static site
+      - name: 从当前正式 Release 取得与桌面包一起验证的网页
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p _site
-          cp webui/*.html webui/*.css webui/*.js _site/
-          touch _site/.nojekyll
-          for asset in $(grep -oE '(href|src)="[^"]+\.(css|js)"' _site/index.html | sed -E 's/^[^"]+="([^"]+)"$/\1/'); do
-            test -f "_site/$asset" || { echo "Missing asset: $asset" >&2; exit 1; }
+          set -euo pipefail
+          # 串行部署时重新读取 Latest，重试旧任务和补发旧标签均遵从当前公开版本。
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest")
+          tag=$(jq -er '.tag_name' <<<"$release")
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          stem="GitPlayground-${tag#v}"
+          site="$stem-web.tar.gz"
+          for name in "$stem-win-x64-setup.exe" "$stem-win-x64-portable.zip" "$stem-win-x64-setup.exe.blockmap" latest.yml "$site"; do
+            jq -e --arg name "$name" 'any(.assets[]; .name == $name and .state == "uploaded" and .size > 0)' <<<"$release" >/dev/null
           done
-
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$site"
+          digest=$(jq -er --arg site "$site" '.assets[] | select(.name == $site) | .digest' <<<"$release")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "${digest#sha256:}  $site" | sha256sum --check
+          mkdir _site
+          tar -xzf "$site" -C _site
+          test -s _site/index.html
+          echo "部署版本 $tag" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
-
-      - name: Deploy to GitHub Pages
-        id: deployment
+      - id: deployment
         uses: actions/deploy-pages@v4

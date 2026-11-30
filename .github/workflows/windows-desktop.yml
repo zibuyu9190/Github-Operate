@@ -1,8 +1,9 @@
-name: Windows 桌面版
+name: 实验室双端构建
 
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ['v*']
 
 permissions:
@@ -21,7 +22,10 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -cne "v$version") {
+          if ($version -notmatch '^\d+\.\d+\.\d+$' -or $version -ne (Get-Content package-lock.json -Raw | ConvertFrom-Json).version) {
+            throw '请同步两个 npm 清单的正式版本号'
+          }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") {
             throw "标签 $env:GITHUB_REF_NAME 与软件版本 v$version 不一致"
           }
           $scratch = (New-Item -Force -ItemType Directory target/webui-validation).FullName
@@ -29,6 +33,7 @@ jobs:
           "npm_config_cache=$scratch/npm-cache" >> $env:GITHUB_ENV
           "ELECTRON_BUILDER_CACHE=$scratch/builder-cache" >> $env:GITHUB_ENV
           "electron_config_cache=$scratch/electron-cache" >> $env:GITHUB_ENV
+          "VERSION=$version" >> $env:GITHUB_ENV
       - run: npm ci
       - name: 运行实验室回归测试
         shell: pwsh
@@ -36,15 +41,29 @@ jobs:
           $env:GIT_PLAYGROUND_CHROMIUM = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
           node --test --test-concurrency=3 'webui/tests/*.test.cjs' 'webui/tests/*-smoke.cjs'
       - run: npm run dist:win
-      - name: 验证 ZIP、安装包、快捷方式及卸载
+      - name: 从桌面成品生成同版 Pages 站点
         shell: pwsh
-        run: ./desktop/verify-windows.ps1
+        run: |
+          $site = 'target/webui-validation/release-site'
+          tar -xf "target/windows/GitPlayground-$env:VERSION-win-x64-portable.zip" -C target/webui-validation resources/app.asar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/export-release-site.cjs target/webui-validation/resources/app.asar $site
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          tar -czf "target/windows/GitPlayground-$env:VERSION-web.tar.gz" -C $site .
+      - name: 构建仅用于跨版本升级验收的旧版本
+        run: npm run build:upgrade-fixture
+      - name: 验证便携版、跨版本升级、快捷方式及卸载
+        shell: pwsh
+        run: ./desktop/verify-windows.ps1 -VerifyUpgrade
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: GitPlayground-Windows-x64
+          name: GitPlayground-${{ env.VERSION }}
           path: |
-            target/windows/*-setup.exe
-            target/windows/*-portable.zip
+            target/windows/GitPlayground-${{ env.VERSION }}-win-x64-setup.exe
+            target/windows/GitPlayground-${{ env.VERSION }}-win-x64-setup.exe.blockmap
+            target/windows/GitPlayground-${{ env.VERSION }}-win-x64-portable.zip
+            target/windows/GitPlayground-${{ env.VERSION }}-web.tar.gz
+            target/windows/latest.yml
           if-no-files-found: error
 
   release:
@@ -56,8 +75,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: GitPlayground-Windows-x64
           path: packages
+          pattern: GitPlayground-*
+          merge-multiple: true
       - name: 上传到版本草稿
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,10 +85,14 @@ jobs:
         run: |
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
+          stem="packages/GitPlayground-${tag#v}"
+          for file in "$stem-win-x64-setup.exe" "$stem-win-x64-setup.exe.blockmap" "$stem-win-x64-portable.zip" "$stem-web.tar.gz" packages/latest.yml; do
+            test -s "$file"
+          done
           if draft=$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
             [[ "$draft" == true ]] || { echo '该版本已公开，无法替换成品'; exit 1; }
             gh release upload "$tag" packages/* -R "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$tag" packages/* -R "$GITHUB_REPOSITORY" --draft --verify-tag \
-              --title "Git 图解实验室 $tag" --notes 'Windows 10 / 11 x64。选择安装包，或下载便携 ZIP 并完整解压后启动 GitPlayground.exe。'
+              --title "Git 图解实验室 $tag" --notes 'Windows 10 / 11 x64 用户请选择 setup.exe 安装，或完整解压 portable.zip 后启动 GitPlayground.exe。其余附件用于安装版升级和部署同版网页。'
           fi

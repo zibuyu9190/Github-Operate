@@ -6,14 +6,20 @@ Git 图解实验室提供 Windows 桌面版和网页版。可以在虚拟仓库�
 
 适用于 Windows 10 / 11 x64（Intel、AMD）。软件随包附带运行时，可离线使用，无需预装 Git、Java、Node.js 或 PowerShell 7。
 
-1.0.0 已在 Windows 10 22H2 x64 验证安装、离线练习、两个快捷方式和卸载。Windows 11 x64 的实机验收待完成。
+1.1.0 已在 Windows 10 22H2 x64 验证正式便携包的离线练习与更新提醒，并用独立安装标识验证跨版本下载、原目录升级、重启和卸载。正式快捷方式在 1.0.0 验收通过。Windows 11 x64 待实机验证。
 
 | 使用方式 | 操作 |
 | --- | --- |
 | 安装 | 从 [GitHub Releases](https://github.com/zibuyu9190/Github-Operate/releases) 的对应版本下载 `GitPlayground-版本-win-x64-setup.exe`，按向导安装。以后从开始菜单或桌面的「Git 图解实验室（桌面版）」启动，在 Windows 的应用列表中卸载。 |
 | 免安装 | 下载 `GitPlayground-版本-win-x64-portable.zip` 并完整解压，双击目录中的 `GitPlayground.exe`。分享时发送整个 ZIP，程序旁的资源文件也在包内。 |
 
-关闭窗口即退出，下次打开从基础场景开始。需要留存练习记录时，关闭前点击「复制历史」或「复制全部角色」。桌面版使用内置虚拟仓库，练习数据只在本次会话内有效。点击手册中的官方文档链接会打开系统浏览器。首版使用未签名安装包，Windows 可能提示发布者未知。
+关闭窗口即退出，下次打开从基础场景开始。需要留存练习记录时，关闭前点击「复制历史」或「复制全部角色」。点击手册中的官方文档链接会打开系统浏览器。当前安装包未签名，Windows 可能提示发布者未知。
+
+从 **1.1.0** 开始，软件打开后会在后台检查 GitHub 正式版本，也可以随时点窗口菜单「软件更新」查看当前版本和检查更新。断网时可以直接练习。
+
+- **安装版**发现新版后会询问是否下载。下载完成可以继续练习，等准备好后在「软件更新」中选择「重启并更新」。重启会结束当前练习。
+- **便携版**会提示下载同版本的 ZIP，在新目录完整解压后启动即可。
+- **已安装 1.0.0** 的用户请先结束本轮练习，手动运行一次 1.1.0 或更高版本的安装包。以后可从软件内升级。
 
 ### 从源码构建及验收
 
@@ -30,13 +36,15 @@ npm start            # 启动开发版，关闭窗口后继续
 npm run dist:win     # 生成 target/windows/ 中的安装包和便携 ZIP
 ```
 
-在未安装该产品的 Windows 测试账户中，从普通 PowerShell 终端运行 `pwsh -NoProfile -File ./desktop/verify-windows.ps1`。脚本解压实际 ZIP、安装实际 EXE，验证断网练习、快捷方式、退出、重开和卸载。测试使用当前用户注册表，将测试软件、配置和缓存放在 `target/webui-validation/`。Windows 10 和 Windows 11 可用同一命令分别验收。
+在未安装该产品的 Windows 测试账户中，从普通 PowerShell 终端运行 `npm run build:upgrade-fixture`，再运行 `pwsh -NoProfile -File ./desktop/verify-windows.ps1 -VerifyUpgrade`。脚本从本地更新源下载正式安装包，验证损坏下载被拒绝、重试、推迟重启、原目录升级、两个快捷方式及卸载，并实测正式 ZIP 的更新提醒和离线练习。Windows 10 和 Windows 11 可用同一命令分别验收。
+
+开发机已有正式安装时，可在上述构建环境中运行 `pwsh -NoProfile -File ./desktop/verify-windows.ps1 -SideBySide`。此模式在 `target/webui-validation/` 内构建独立安装标识和进程名的两个测试版本，验证升级、重启与卸载。正式快捷方式的验收请使用干净账户。
 
 ### 在 GitHub 提供下载
 
-1. 将验证过的源码提交推送到 GitHub 后，在 **Actions → Windows 桌面版 → Run workflow** 手动构建。运行通过后，维护者可从 `GitPlayground-Windows-x64` 构件中取得两个文件。
-2. 准备正式发布时，确认 `package.json` 与 `package-lock.json` 的版本号一致，为对应提交创建并推送匹配的标签，例如首版 `v1.0.0`。
-3. 标签工作流会重新测试和构建，在 **Releases** 创建草稿并附上 EXE 和 ZIP。核对版本及附件后点击 **Publish release**，即可把版本页面分享给他人。Windows 打包工作流与网页版 Pages 部署独立运行。
+1. 日常只需修改 `webui/`。每次推送到 `main` 都会运行 **Actions → 实验室双端构建**，也可手动运行。工作流执行网页回归和 Windows 成品测试，再从实际便携 ZIP 导出网页，与源码逐文件核对。可从 `GitPlayground-版本号` 构件取得该次测试包。
+2. 正式发布时，用 `npm version 版本号 --no-git-tag-version` 同步两个 npm 清单并提交。为这次提交创建并推送匹配的版本标签，例如 `v1.1.0`。标签构建通过后，**Releases** 中会出现草稿。确认附件包含安装 EXE、便携 ZIP、`latest.yml`、安装包的 `.blockmap` 和网页 `.tar.gz`。
+3. 将本次正式版设为 **Latest** 并点击 **Publish release**。桌面端从该版本取得更新，**发布正式版网页** 工作流从同一 Release 取出网页，校验附件后部署 Pages。Pages 部署成功后，在线网页与可下载的桌面版即为同一版。若部署失败，修正 Pages 配置后可手动重跑该工作流，重新部署当前 Latest。
 
 ## Git 图解实验室（独立网页）
 
@@ -64,7 +72,7 @@ npm run dist:win     # 生成 target/windows/ 中的安装包和便携 ZIP
 
 ### GitHub Pages 在线 / 手机访问
 
-仓库已提供 [`.github/workflows/pages.yml`](.github/workflows/pages.yml)，推送到 `main` 分支（或手动触发工作流）时会自动将 `webui/` 下的静态网页资源（不含 `webui/tests/`）发布到 GitHub Pages。在 GitHub 仓库的 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions** 后，即可在手机或电脑浏览器直接打开在线地址练习（无需启动本地服务；所有虚拟仓库仍在浏览器本地内存运行）。
+在 GitHub 仓库的 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**。若 `github-pages` 环境限制部署来源，在 **Settings → Environments → github-pages** 中允许版本标签 `v*`，并允许默认分支上的手动恢复部署。公开正式 Release 后，工作流部署同版网页。电脑和手机均可通过 Pages 地址直接练习，虚拟仓库在浏览器内存中运行。[Pages 工作流](.github/workflows/pages.yml)
 
 - 九个练习场景：基础提交、分支与合并、合并冲突、变基、Reset 对比、远程协作、暂存与修订、摘取与救援、双人协作。
 - 每个场景默认预设 `main` 和 `dev`：我的本地、共享远程及各身份的远程跟踪引用中，`dev` 分别指向各自 `main` 的初始提交。模拟协作者与合并负责人也预设本地 `dev`，三个身份均可直接 `git switch dev`，并已关联上游 `origin/dev`。基础场景中两条分支都从 C2 开始，当前仍为 main；其他场景保留原有当前分支和练习状态。预设分支不增加提交或命令记录，重置或刷新后恢复。

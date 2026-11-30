@@ -1,9 +1,10 @@
 {
   "name": "git-graph-playground",
   "productName": "Git 图解实验室",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "离线练习 Git 命令、分支协作和合并请求的中文桌面实验室",
   "author": "zibuyu9190",
+  "repository": "https://github.com/zibuyu9190/Github-Operate",
   "private": true,
   "main": "desktop/main.cjs",
   "engines": {
@@ -12,23 +13,26 @@
   "scripts": {
     "start": "electron .",
     "dist:win": "electron-builder --win nsis zip --x64 --publish never",
+    "build:upgrade-fixture": "electron-builder --win nsis --x64 --publish never --config.extraMetadata.version=0.0.1 --config.directories.output=target/webui-validation/upgrade-fixture",
     "test:desktop": "node --test desktop/packaged.test.cjs"
   },
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "electron": "45.5.0",
     "electron-builder": "26.18.0",
     "playwright": "1.65.1"
   },
   "build": {
     "appId": "io.github.zibuyu9190.gitplayground",
+    "publish": { "provider": "github" },
     "directories": {
       "output": "target/windows"
     },
     "files": [
       "desktop/main.cjs",
-      "webui/*.html",
-      "webui/*.css",
-      "webui/*.js"
+      "desktop/updates.cjs",
+      "webui/**/*",
+      "!webui/tests/**/*"
     ],
     "win": {
       "icon": "desktop/icon.ico",
@@ -36,6 +40,7 @@
       "artifactName": "GitPlayground-${version}-win-${arch}-portable.${ext}"
     },
     "nsis": {
+      "include": "desktop/installer.nsh",
       "artifactName": "GitPlayground-${version}-win-${arch}-setup.${ext}",
       "oneClick": false,
       "perMachine": false,
@@ -46,5 +51,8 @@
       "shortcutName": "Git 图解实验室（桌面版）",
       "runAfterFinish": false
     }
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
   }
 }
