@@ -77,6 +77,8 @@ test('桌面成品可离线提交、撤销、复制及审核，重新打开回�
   const restore = await application.evaluateHandle(async ({ clipboard, ClipboardItem }) => {
     const saved = [];
     for (const item of await clipboard.read()) {
+      // Windows 的空剪贴板可能返回一个没有 MIME 类型的占位项。
+      if (!item.types.length) continue;
       const values = {};
       for (const type of item.types) values[type] = await item.getType(type);
       saved.push(new ClipboardItem(values));

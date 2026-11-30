@@ -68,7 +68,13 @@ jobs:
         run: npm run build:upgrade-fixture
       - name: 验证便携版、跨版本升级、快捷方式及卸载
         shell: pwsh
-        run: ./desktop/verify-windows.ps1 -VerifyUpgrade
+        run: |
+          # 在一次性运行机上提供已知的原剪贴板内容，同时检验成品测试会恢复它。
+          $original = "GitPlayground-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          Set-Clipboard -Value $original
+          ./desktop/verify-windows.ps1 -VerifyUpgrade
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-Clipboard -Raw) -cne $original) { throw '复制历史后未恢复原剪贴板内容' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: GitPlayground-${{ env.VERSION }}
