@@ -9,7 +9,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const bar = document.createElement('div');
   bar.className = 'desktop-titlebar';
   bar.innerHTML = `
-    <button type="button" id="desktop-menu-trigger" aria-haspopup="menu" popovertarget="desktop-menu">Git实验室</button>
+    <button type="button" id="desktop-menu-trigger" aria-haspopup="menu" popovertarget="desktop-menu">Git命令实验室</button>
     <div id="desktop-menu" role="menu" aria-labelledby="desktop-menu-trigger" popover="auto">
       <div class="desktop-version" id="desktop-version"><span></span><small></small></div>
       <button type="button" role="menuitem" id="desktop-check-update" aria-describedby="desktop-version"

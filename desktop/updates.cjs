@@ -98,7 +98,7 @@ function enableUpdates(win, home) {
       idleLabel = '更新未完成 · 重试…';
       if (reportError && !win.isDestroyed()) {
         await dialog.showMessageBox(win, { type: 'warning', title: '软件更新', message: '更新未完成',
-          detail: '你可以继续离线练习，稍后点左上角「Git实验室」再次检查更新。', buttons: ['知道了'] });
+          detail: '你可以继续离线练习，稍后点左上角「Git命令实验室」再次检查更新。', buttons: ['知道了'] });
       }
     } finally {
       busy = false;
