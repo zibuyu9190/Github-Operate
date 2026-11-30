@@ -1,6 +1,42 @@
 # Github-Operate
 
-用于练习 IDEA 中的 Git 分支、代码合并与冲突解决的 Spring Boot 项目。
+Git 图解实验室提供 Windows 桌面版和网页版。可以在虚拟仓库里练习 Git 命令、观察提交图，并用三个身份演练推送、冲突解决与 PR 审核。仓库另附用于 IDEA 练习的 Spring Boot 示例。
+
+## Windows 桌面版
+
+适用于 Windows 10 / 11 x64（Intel、AMD）。软件随包附带运行时，可离线使用，无需预装 Git、Java、Node.js 或 PowerShell 7。
+
+1.0.0 已在 Windows 10 22H2 x64 验证安装、离线练习、两个快捷方式和卸载。Windows 11 x64 的实机验收待完成。
+
+| 使用方式 | 操作 |
+| --- | --- |
+| 安装 | 从 [GitHub Releases](https://github.com/zibuyu9190/Github-Operate/releases) 的对应版本下载 `GitPlayground-版本-win-x64-setup.exe`，按向导安装。以后从开始菜单或桌面的「Git 图解实验室（桌面版）」启动，在 Windows 的应用列表中卸载。 |
+| 免安装 | 下载 `GitPlayground-版本-win-x64-portable.zip` 并完整解压，双击目录中的 `GitPlayground.exe`。分享时发送整个 ZIP，程序旁的资源文件也在包内。 |
+
+关闭窗口即退出，下次打开从基础场景开始。需要留存练习记录时，关闭前点击「复制历史」或「复制全部角色」。桌面版使用内置虚拟仓库，练习数据只在本次会话内有效。点击手册中的官方文档链接会打开系统浏览器。首版使用未签名安装包，Windows 可能提示发布者未知。
+
+### 从源码构建及验收
+
+在 Windows x64 开发机安装 Node.js 24 LTS，在项目根目录运行以下 PowerShell 命令。首次安装依赖和打包需要联网。
+
+```powershell
+$validation = (New-Item -ItemType Directory -Force target/webui-validation).FullName
+$env:TEMP = $env:TMP = $env:TMPDIR = $validation
+$env:npm_config_cache = Join-Path $validation 'npm-cache'
+$env:electron_config_cache = Join-Path $validation 'electron-cache'
+$env:ELECTRON_BUILDER_CACHE = Join-Path $validation 'builder-cache'
+npm ci
+npm start            # 启动开发版，关闭窗口后继续
+npm run dist:win     # 生成 target/windows/ 中的安装包和便携 ZIP
+```
+
+在未安装该产品的 Windows 测试账户中，从普通 PowerShell 终端运行 `pwsh -NoProfile -File ./desktop/verify-windows.ps1`。脚本解压实际 ZIP、安装实际 EXE，验证断网练习、快捷方式、退出、重开和卸载。测试使用当前用户注册表，将测试软件、配置和缓存放在 `target/webui-validation/`。Windows 10 和 Windows 11 可用同一命令分别验收。
+
+### 在 GitHub 提供下载
+
+1. 将验证过的源码提交推送到 GitHub 后，在 **Actions → Windows 桌面版 → Run workflow** 手动构建。运行通过后，维护者可从 `GitPlayground-Windows-x64` 构件中取得两个文件。
+2. 准备正式发布时，确认 `package.json` 与 `package-lock.json` 的版本号一致，为对应提交创建并推送匹配的标签，例如首版 `v1.0.0`。
+3. 标签工作流会重新测试和构建，在 **Releases** 创建草稿并附上 EXE 和 ZIP。核对版本及附件后点击 **Publish release**，即可把版本页面分享给他人。Windows 打包工作流与网页版 Pages 部署独立运行。
 
 ## Git 图解实验室（独立网页）
 
@@ -189,7 +225,7 @@ Windows 上可执行 `node --test webui/tests/service-smoke.cjs`。该测试需 
 ## Git 与 GitHub
 
 - 主分支：`main`。
-- 私有仓库：[zibuyu9190/Github-Operate](https://github.com/zibuyu9190/Github-Operate)。
+- GitHub 仓库：[zibuyu9190/Github-Operate](https://github.com/zibuyu9190/Github-Operate)。
 - `target/`、IDEA 配置和编译产物不纳入版本管理。
 - 后续从相同的初始提交创建 `A`、`B` 分支：我在 `A` 开发，你在 `B` 开发，再由你在 IDEA 中练习合并和解决冲突。
 

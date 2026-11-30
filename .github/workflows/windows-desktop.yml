@@ -1,0 +1,74 @@
+name: Windows 桌面版
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: 核对版本并准备验证目录
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "标签 $env:GITHUB_REF_NAME 与软件版本 v$version 不一致"
+          }
+          $scratch = (New-Item -Force -ItemType Directory target/webui-validation).FullName
+          foreach ($name in 'TEMP','TMP','TMPDIR') { "$name=$scratch" >> $env:GITHUB_ENV }
+          "npm_config_cache=$scratch/npm-cache" >> $env:GITHUB_ENV
+          "ELECTRON_BUILDER_CACHE=$scratch/builder-cache" >> $env:GITHUB_ENV
+          "electron_config_cache=$scratch/electron-cache" >> $env:GITHUB_ENV
+      - run: npm ci
+      - name: 运行实验室回归测试
+        shell: pwsh
+        run: |
+          $env:GIT_PLAYGROUND_CHROMIUM = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          node --test --test-concurrency=3 'webui/tests/*.test.cjs' 'webui/tests/*-smoke.cjs'
+      - run: npm run dist:win
+      - name: 验证 ZIP、安装包、快捷方式及卸载
+        shell: pwsh
+        run: ./desktop/verify-windows.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: GitPlayground-Windows-x64
+          path: |
+            target/windows/*-setup.exe
+            target/windows/*-portable.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: GitPlayground-Windows-x64
+          path: packages
+      - name: 上传到版本草稿
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if draft=$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
+            [[ "$draft" == true ]] || { echo '该版本已公开，无法替换成品'; exit 1; }
+            gh release upload "$tag" packages/* -R "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" packages/* -R "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "Git 图解实验室 $tag" --notes 'Windows 10 / 11 x64。选择安装包，或下载便携 ZIP 并完整解压后启动 GitPlayground.exe。'
+          fi

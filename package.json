@@ -1,0 +1,50 @@
+{
+  "name": "git-graph-playground",
+  "productName": "Git 图解实验室",
+  "version": "1.0.0",
+  "description": "离线练习 Git 命令、分支协作和合并请求的中文桌面实验室",
+  "author": "zibuyu9190",
+  "private": true,
+  "main": "desktop/main.cjs",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis zip --x64 --publish never",
+    "test:desktop": "node --test desktop/packaged.test.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "playwright": "1.65.1"
+  },
+  "build": {
+    "appId": "io.github.zibuyu9190.gitplayground",
+    "directories": {
+      "output": "target/windows"
+    },
+    "files": [
+      "desktop/main.cjs",
+      "webui/*.html",
+      "webui/*.css",
+      "webui/*.js"
+    ],
+    "win": {
+      "icon": "desktop/icon.ico",
+      "executableName": "GitPlayground",
+      "artifactName": "GitPlayground-${version}-win-${arch}-portable.${ext}"
+    },
+    "nsis": {
+      "artifactName": "GitPlayground-${version}-win-${arch}-setup.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Git 图解实验室（桌面版）",
+      "runAfterFinish": false
+    }
+  }
+}
