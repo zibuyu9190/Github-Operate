@@ -1,4 +1,4 @@
-/* 平台界面只通过统一操作入口写状态，用户文本只进入文本节点。 */
+/* GitLab 风格合并请求（MR / PR）工作台：列表页、发起页与详情页分离，用户文本只进入文本节点。 */
 (function (root) {
   'use strict';
   const make = (tag, className = '', text) => {
@@ -22,89 +22,311 @@
   };
   const names = root.GitSimulator.ACTORS;
   const actorName = actor => names[actor]?.button || '平台';
+  const avatarText = actor => ({ local: '我', remote: '协', integrator: '负' })[actor] || '平';
+  const statusKind = request => request.status === 'open' && request.draft ? 'draft' : request.status;
   const stateName = request => request.status === 'merged' ? '已合并' : request.status === 'closed' ? '已关闭' : request.draft ? '草稿' : '开放';
-  const checkName = value => ({ success: '通过', failure: '失败', pending: '等待结果' })[value] || value;
+  const checkName = value => ({ success: '通过', failure: '失败', pending: '等待结果' })[value] || '未运行';
   const lineName = (side, number) => (side === 'old' ? '旧行 ' : '新行 ') + number;
+  const strategyLabel = value => ({ merge: '合并提交', squash: '压缩合并', rebase: '变基合并', external: '通过其他路径合入' })[value] || value;
+
+  function statNode(added, removed) {
+    const group = make('span', 'pr-stats');
+    group.append(make('span', 'pr-stat-add', '+' + added), make('span', 'pr-stat-del', '−' + removed));
+    return group;
+  }
+
+  function actorBadge(actor) {
+    const badge = make('span', 'pr-actor-chip is-' + (actor || 'platform'));
+    badge.append(make('span', 'pr-avatar', avatarText(actor)), make('span', '', actorName(actor)));
+    return badge;
+  }
+
+  function pipelineSummary(check) {
+    if (!check) return { state: 'idle', label: '未运行', text: '当前版本尚无流水线记录' };
+    if (check.structure === 'failure') return { state: 'failure', label: '失败', text: '预合并与冲突检查失败 · 模拟业务测试：' + checkName(check.business) };
+    if (check.business === 'failure') return { state: 'failure', label: '失败', text: '预合并通过 · 模拟业务测试失败' };
+    if (check.business === 'pending') return { state: 'pending', label: '等待结果', text: '预合并通过 · 模拟业务测试等待结果' };
+    return { state: 'success', label: '通过', text: '预合并与模拟业务测试均通过' };
+  }
 
   class View {
-    constructor({ platform, readActor, readBranch, switchActor, onAction, beforeOpen, onCommand, onUndo, canUndo, readUndo }) {
-      Object.assign(this, { platform, readActor, readBranch, switchActor, onAction, beforeOpen, onCommand, onUndo, canUndo, readUndo });
-      this.selected = null; this.tab = 'conversation'; this.creating = false; this.draftBuckets = {}; this.composeBuckets = {};
-      this.trigger = button('PR 审核', () => this.open(), 'button quiet');
-      this.trigger.id = 'pr-open'; this.trigger.setAttribute('aria-controls', 'pr-dialog'); this.trigger.setAttribute('aria-haspopup', 'dialog');
-      document.getElementById('help-button').before(this.trigger);
-      this.dialog = make('dialog', 'pr-dialog'); this.dialog.id = 'pr-dialog';
-      this.dialog.setAttribute('aria-labelledby', 'pr-title');
-      const header = make('header', 'pr-header');
-      const title = make('h2', '', 'Pull Requests · 协作审核'); title.id = 'pr-title';
+    constructor({ platform, host, readActor, readBranch, switchActor, onAction, beforeOpen, onCommand, onUndo, canUndo, readUndo }) {
+      Object.assign(this, { platform, host, readActor, readBranch, switchActor, onAction, beforeOpen, onCommand, onUndo, canUndo, readUndo });
+      this.selected = null; this.tab = 'conversation'; this.creating = false; this.filter = 'open'; this.previewTab = 'files';
+      this.draftBuckets = {}; this.composeBuckets = {};
+
       this.identity = input('select', 'pr-actor');
       options(this.identity, Object.entries(names).map(([key, role]) => [key, role.button]), readActor());
       this.identity.setAttribute('aria-label', 'PR 操作身份');
       this.identity.addEventListener('change', () => { switchActor(this.identity.value); this.update(); });
+
       this.undo = button('撤销上一步', () => onUndo());
       this.undo.id = 'pr-undo';
       this.undoPreview = make('p', 'pr-undo-preview'); this.undoPreview.id = 'pr-undo-preview';
       this.undo.setAttribute('aria-describedby', this.undoPreview.id);
-      this.closeButton = button('关闭', () => this.dialog.close());
-      header.append(title, label('当前身份', this.identity), this.undo, this.closeButton);
+
       this.feedback = make('p', 'pr-feedback'); this.feedback.id = 'pr-feedback'; this.feedback.setAttribute('role', 'status');
+      const top = make('div', 'pr-top');
+      top.append(this.feedback);
+
       this.protection = input('input', 'pr-protection'); this.protection.type = 'checkbox';
       this.protection.addEventListener('change', () => this.act('protection', { enabled: this.protection.checked }, '设置分支保护'));
       this.protectionNote = make('span');
       const settings = make('div', 'pr-settings');
-      settings.append(label('保护 main / dev：禁止直接推送，必须通过 PR', this.protection), this.protectionNote);
-      const guide = make('p', 'pr-guide', '推送功能分支 → 创建 PR → 查看差异和讨论 → 其他身份审核 → 模拟检查 → 负责人合并。平台合并只更新远程，各本地仓库仍须 fetch / pull。');
-      this.guide = guide;
-      const layout = make('div', 'pr-layout'), sidebar = make('aside', 'pr-sidebar');
-      this.filter = input('select', 'pr-filter');
-      options(this.filter, [['open', '开放 PR'], ['merged', '已合并'], ['closed', '已关闭'], ['all', '全部 PR']], 'open');
-      this.filter.setAttribute('aria-label', '筛选 PR');
-      this.filter.addEventListener('change', () => this.update());
+      settings.append(label('保护 main / dev：禁止直接推送，必须通过合并请求', this.protection), this.protectionNote);
+
+      this.body = make('main', 'pr-body');
+      this.listPage = make('section', 'pr-page pr-list-page');
+      this.listBar = make('div', 'pr-page-bar');
+      this.filterTabs = make('nav', 'pr-filter-tabs');
+      this.filterTabs.setAttribute('aria-label', '筛选合并请求状态');
+      this.newFromList = button('＋ 新建合并请求', () => this.startCreate(), 'button primary small');
+      this.newFromList.id = 'pr-new';
+      this.listBar.append(this.filterTabs, this.newFromList);
       this.list = make('div', 'pr-list'); this.list.id = 'pr-list';
-      const create = button('＋ 创建 PR', () => { this.creating = true; this.update(); this.title.focus(); }, 'button primary small');
-      create.id = 'pr-new';
-      sidebar.append(create, this.filter, this.list);
-      this.main = make('main', 'pr-main');
-      this.form = make('form', 'pr-compose'); this.form.id = 'pr-create-form';
-      this.title = input('input', 'pr-create-title', 160);
-      this.title.required = true; this.title.placeholder = '简要说明这次修改的目的';
-      this.body = input('textarea', 'pr-create-body', 4000);
-      this.body.placeholder = '修改内容、验证方式与结果、需要关注的风险';
-      this.source = input('select', 'pr-source'); this.target = input('select', 'pr-target');
-      this.draft = input('input', 'pr-create-draft'); this.draft.type = 'checkbox';
-      for (const [key, field] of [['title', this.title], ['body', this.body], ['source', this.source], ['target', this.target], ['draft', this.draft]]) {
-        field.addEventListener('input', () => { this.compose[key] = key === 'draft' ? field.checked : field.value; });
+      this.listPage.append(this.listBar, this.list);
+
+      this.createPage = make('section', 'pr-page pr-create-page');
+      this.buildCreateForm();
+
+      this.detailPage = make('section', 'pr-page pr-detail-page');
+      this.detailPage.id = 'pr-detail';
+
+      this.body.append(this.listPage, this.createPage, this.detailPage);
+
+      this.panel = make('section', 'pr-panel');
+      this.panel.id = 'pr-panel';
+      this.panel.setAttribute('aria-label', '合并请求工作台');
+      this.panel.append(top, this.undoPreview, settings, this.body);
+
+      if (host) {
+        this.dialog = host.dialog;
+        this.scroller = this.panel;
+        this.closeButton = host.closeButton;
+        this.trigger = host.trigger;
+        const actorField = label('当前身份', this.identity);
+        actorField.classList.add('repo-actor-field');
+        const mounted = host.mountExtension({
+          id: 'pr',
+          tabId: 'repo-tab-pr',
+          label: '⑂ 合并请求',
+          panel: this.panel,
+          headerControl: actorField,
+          navAction: this.undo,
+          onShow: () => {
+            this.feedback.textContent = '';
+            this.update();
+            this.focusPage(this.currentMode());
+          },
+          onClose: () => { this.feedback.textContent = ''; },
+          renderBanner: (container, snapshot) => this.renderCodeBanner(container, snapshot)
+        });
+        this.tabButton = mounted.tabButton;
+      } else {
+        this.trigger = button('PR 审核', () => this.open(), 'button quiet');
+        this.trigger.id = 'pr-open'; this.trigger.setAttribute('aria-controls', 'pr-dialog'); this.trigger.setAttribute('aria-haspopup', 'dialog');
+        document.getElementById('help-button').before(this.trigger);
+        this.dialog = make('dialog', 'pr-dialog'); this.dialog.id = 'pr-dialog';
+        this.dialog.setAttribute('aria-labelledby', 'pr-title');
+        this.scroller = this.dialog;
+        const header = make('header', 'pr-header');
+        const brand = make('div', 'pr-brand');
+        const title = make('h2', '', '合并请求'); title.id = 'pr-title';
+        brand.append(make('span', 'pr-brand-mark', 'MR'), title, make('span', 'pr-brand-sub', 'GitLab MR / GitHub PR 协作工作台'));
+        this.closeButton = button('关闭', () => this.dialog.close());
+        header.append(brand, label('当前身份', this.identity), this.undo, this.closeButton);
+        top.prepend(header);
+        this.dialog.append(this.panel);
+        this.dialog.addEventListener('close', () => this.trigger.focus({ preventScroll: true }));
+        this.dialog.addEventListener('click', event => {
+          if (event.target !== this.dialog) return;
+          const box = this.dialog.getBoundingClientRect();
+          if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) this.dialog.close();
+        });
+        document.body.append(this.dialog);
       }
-      const route = make('div', 'pr-form-row');
-      route.append(label('来源（已推送分支）', this.source), make('span', '', '→'), label('目标分支', this.target));
-      this.form.append(make('h3', '', '创建 Pull Request'), route, label('标题', this.title), label('说明与验证记录', this.body),
-        label('先创建为草稿', this.draft), make('p', 'pr-muted', '只比较共享远程的提交；编辑草稿、暂存区和未推送提交不会进入 PR。'));
-      const submit = make('button', 'button primary', '创建 PR'); submit.type = 'submit';
-      this.form.append(submit, button('取消', () => { this.creating = false; this.update(); }));
+    }
+
+    buildCreateForm() {
+      const bar = make('div', 'pr-page-bar');
+      const left = make('div', 'pr-bar-left');
+      left.append(button('← 返回列表', () => this.openList()), make('h3', '', '新建合并请求'));
+      bar.append(left, make('span', 'pr-muted', '选择已推送的来源与目标分支，提交前可先核对变更内容'));
+
+      this.form = make('form', 'pr-compose'); this.form.id = 'pr-create-form';
+      this.source = input('select', 'pr-source'); this.target = input('select', 'pr-target');
+      this.createRouteSummary = make('p', 'pr-route-summary'); this.createRouteSummary.id = 'pr-create-summary';
+      const route = make('div', 'pr-route-card');
+      const routeRow = make('div', 'pr-form-row');
+      routeRow.append(label('来源分支（已推送）', this.source), make('span', 'pr-route-arrow', '→'), label('目标分支', this.target));
+      route.append(routeRow, this.createRouteSummary);
+
+      const grid = make('div', 'pr-create-grid');
+      const main = make('div', 'pr-create-main');
+      this.title = input('input', 'pr-create-title', 160);
+      this.title.required = true; this.title.placeholder = '简要说明本次修改的目的，例如：feat: 订单提交校验';
+      this.bodyInput = input('textarea', 'pr-create-body', 4000);
+      this.bodyInput.placeholder = '改动背景、实现要点、自测验证方式与结果、需要关注的风险';
+      this.draft = input('input', 'pr-create-draft'); this.draft.type = 'checkbox';
+      const submitRow = make('div', 'pr-actions');
+      const submit = make('button', 'button primary', '创建合并请求'); submit.type = 'submit';
+      submitRow.append(submit, button('取消', () => this.openList()));
+      main.append(label('标题', this.title), label('描述与验证记录', this.bodyInput),
+        label('标记为草稿（Draft：暂不送审，准备好后再开启审批）', this.draft), submitRow);
+
+      const aside = make('aside', 'pr-create-aside');
+      this.reviewerBox = make('div', 'pr-reviewer-picks');
+      this.deleteSourceInput = input('input', 'pr-create-delete-source'); this.deleteSourceInput.type = 'checkbox';
+      this.squashInput = input('input', 'pr-create-squash'); this.squashInput.type = 'checkbox';
+      this.deleteSourceHint = make('p', 'pr-muted');
+      const optionGroup = make('div', 'pr-option-group');
+      optionGroup.append(
+        make('h4', '', '合并选项'),
+        label('合并后自动删除来源分支', this.deleteSourceInput),
+        label('合并时默认压缩提交（Squash）', this.squashInput),
+        this.deleteSourceHint,
+        make('p', 'pr-muted', '只比较共享远程已推送的提交；本地未保存草稿、暂存区和未推送提交不会进入合并请求。')
+      );
+      aside.append(make('h4', '', '指派审核人（Reviewers）'), this.reviewerBox, optionGroup);
+      grid.append(main, aside);
+
+      this.createPreview = make('section', 'pr-create-preview');
+      this.createPreview.id = 'pr-create-preview';
+
+      for (const [key, field] of [['title', this.title], ['body', this.bodyInput], ['draft', this.draft],
+        ['deleteSource', this.deleteSourceInput], ['squash', this.squashInput]]) {
+        field.addEventListener('input', () => { this.compose[key] = field.type === 'checkbox' ? field.checked : field.value; });
+      }
+      for (const [key, field] of [['source', this.source], ['target', this.target]]) {
+        field.addEventListener('change', () => {
+          this.compose[key] = field.value;
+          this.syncCreatePreview();
+        });
+      }
       this.form.addEventListener('submit', event => {
         event.preventDefault();
-        const result = this.act('create', { title: this.title.value, body: this.body.value, source: this.source.value, target: this.target.value, draft: this.draft.checked }, '创建 PR');
+        const reviewers = [...this.reviewerBox.querySelectorAll('input[type="checkbox"]:checked')].map(box => box.value);
+        const result = this.act('create', {
+          title: this.title.value, body: this.bodyInput.value, source: this.source.value, target: this.target.value,
+          draft: this.draft.checked, reviewers, deleteSource: this.deleteSourceInput.checked, squash: this.squashInput.checked
+        }, '创建 PR');
         if (result.ok) {
           this.selected = result.requestId; this.creating = false; this.compose = {}; this.tab = 'conversation';
-          this.filter.value = 'open'; this.update();
+          this.filter = 'open'; this.update();
+          this.scroller.scrollTop = 0;
+          this.focusPage('detail');
         }
       });
-      this.detail = make('section', 'pr-detail'); this.detail.id = 'pr-detail';
-      this.main.append(this.form, this.detail); layout.append(sidebar, this.main);
-      this.dialog.append(header, this.undoPreview, settings, guide, this.feedback, layout);
-      this.dialog.addEventListener('close', () => this.trigger.focus({ preventScroll: true }));
-      this.dialog.addEventListener('click', event => {
-        if (event.target !== this.dialog) return;
-        const box = this.dialog.getBoundingClientRect();
-        if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) this.dialog.close();
-      });
-      document.body.append(this.dialog);
+
+      this.form.append(route, grid);
+      this.createPage.append(bar, this.form, this.createPreview);
+    }
+
+    isActive() {
+      return this.dialog.open && (!this.host || this.host.activeTab === 'pr');
+    }
+
+    currentMode() {
+      const selectedRequest = this.platform.data.requests.find(item => item.id === this.selected) || null;
+      return this.creating ? 'create' : selectedRequest ? 'detail' : 'list';
     }
 
     open() {
+      if (this.host) { this.host.open('pr'); return; }
       if (this.dialog.open) return;
       this.beforeOpen(); this.feedback.textContent = '';
       this.dialog.showModal(); this.update();
+    }
+
+    openList() {
+      this.creating = false; this.selected = null; this.update();
+      this.scroller.scrollTop = 0;
+      this.focusPage('list');
+    }
+
+    startCreate() {
+      this.creating = true; this.update();
+      this.scroller.scrollTop = 0;
+      this.focusPage('create');
+    }
+
+    startCreateFor(source, target) {
+      this.compose = { ...this.compose, source, target };
+      this.creating = true;
+      if (this.host) this.host.open('pr');
+      else this.open();
+      this.scroller.scrollTop = 0;
+      this.focusPage('create');
+    }
+
+    openRequest(id) {
+      this.selected = id; this.creating = false; this.tab = 'conversation';
+      if (this.host) this.host.open('pr');
+      else this.open();
+      this.scroller.scrollTop = 0;
+      this.focusPage('detail');
+    }
+
+    /** 在「代码」页显示 GitLab 风格推送提示横幅：可一键发起 MR 或直达开放 MR。 */
+    renderCodeBanner(container, snapshot) {
+      const remoteBranches = this.platform.sim.state.remote.branches;
+      const openRequests = this.platform.data.requests.filter(item => item.status === 'open');
+      const currentName = snapshot.ref?.name;
+      const orderedBranches = Object.keys(remoteBranches).sort();
+      const candidates = [];
+      if (currentName && Object.hasOwn(remoteBranches, currentName)) candidates.push(currentName);
+      for (const name of orderedBranches) {
+        if (!['main', 'dev'].includes(name) && !candidates.includes(name)) candidates.push(name);
+      }
+      for (const source of candidates) {
+        if (['main', 'dev'].includes(source) && source !== currentName) continue;
+        const target = source === 'dev' ? 'main' : Object.hasOwn(remoteBranches, 'dev') && source !== 'dev' ? 'dev' : 'main';
+        if (source === target || !Object.hasOwn(remoteBranches, target)) continue;
+        const preview = this.platform.preview(source, target);
+        if (preview.ok && preview.commits.length) {
+          const copy = make('div', 'repo-mr-banner-copy');
+          copy.append(
+            make('span', 'repo-mr-banner-icon', '⑂'),
+            make('span', '', '远程分支 '),
+            make('code', 'pr-ref', source),
+            make('span', '', ' 领先 '),
+            make('code', 'pr-ref', target),
+            make('span', '', ' ' + preview.commits.length + ' 个提交（+' + preview.added + ' −' + preview.removed + '）')
+          );
+          const action = button('发起合并请求', () => this.startCreateFor(source, target), 'button primary small');
+          action.id = 'repo-banner-create-pr';
+          container.append(copy, action);
+          return true;
+        }
+      }
+      if (openRequests.length) {
+        const matched = openRequests.find(item => item.source === currentName) || openRequests.at(-1);
+        const copy = make('div', 'repo-mr-banner-copy');
+        copy.append(
+          make('span', 'repo-mr-banner-icon', '⑂'),
+          make('span', '', '开放合并请求 #' + matched.id + '：' + matched.title + '（'),
+          make('code', 'pr-ref', matched.source),
+          make('span', '', ' → '),
+          make('code', 'pr-ref', matched.target),
+          make('span', '', '）' + (openRequests.length > 1 ? '等 ' + openRequests.length + ' 项' : ''))
+        );
+        const action = button('查看合并请求', () => this.openRequest(matched.id), 'button quiet small');
+        action.id = 'repo-banner-open-pr';
+        container.append(copy, action);
+        return true;
+      }
+      return false;
+    }
+
+    /** 切换列表/发起/详情或重绘移除原按钮时，把键盘焦点保持在弹窗当前页面内，不落回 BODY。 */
+    focusPage(mode) {
+      if (!this.isActive()) return;
+      const target = mode === 'create'
+        ? this.title
+        : mode === 'detail'
+          ? document.getElementById('pr-back') || this.closeButton
+          : this.filterTabs.querySelector('[aria-pressed="true"]') || this.newFromList;
+      target?.focus({ preventScroll: true });
     }
 
     /** 审核草稿按身份和 PR 隔离，创建表单按身份隔离，避免切换后代入他人的未发送意见。 */
@@ -114,23 +336,35 @@
 
     /** 深复制嵌套草稿，防止后续输入污染撤销快照；平台数据已在模拟器状态中。 */
     capture() {
-      return { selected: this.selected, tab: this.tab, creating: this.creating,
+      return { selected: this.selected, tab: this.tab, creating: this.creating, filter: this.filter, previewTab: this.previewTab,
         draftBuckets: structuredClone(this.draftBuckets), composeBuckets: structuredClone(this.composeBuckets),
-        filter: this.filter.value, open: this.dialog.open };
+        open: this.dialog.open, hostTab: this.host?.activeTab || 'pr' };
     }
 
     restore(snapshot) {
       if (!snapshot) return this.reset();
       Object.assign(this, { selected: snapshot.selected, tab: snapshot.tab, creating: snapshot.creating,
+        filter: snapshot.filter || 'open', previewTab: snapshot.previewTab || 'files',
         draftBuckets: structuredClone(snapshot.draftBuckets), composeBuckets: structuredClone(snapshot.composeBuckets) });
-      this.filter.value = snapshot.filter;
       this.feedback.textContent = '';
-      if (snapshot.open && !this.dialog.open) this.dialog.showModal();
-      if (!snapshot.open && this.dialog.open) this.dialog.close();
+      if (snapshot.open) {
+        if (this.host) {
+          this.host.selectTab(snapshot.hostTab || 'pr', false);
+          if (!this.dialog.open) {
+            document.body.classList.add('repository-browser-open');
+            this.dialog.showModal();
+          }
+        } else if (!this.dialog.open) {
+          this.dialog.showModal();
+        }
+      } else if (this.dialog.open) {
+        this.dialog.close();
+      }
     }
 
     reset() {
-      this.selected = null; this.tab = 'conversation'; this.creating = false; this.draftBuckets = {}; this.composeBuckets = {}; this.filter.value = 'open';
+      this.selected = null; this.tab = 'conversation'; this.creating = false; this.filter = 'open'; this.previewTab = 'files';
+      this.draftBuckets = {}; this.composeBuckets = {};
       this.feedback.textContent = '';
       if (this.dialog.open) this.dialog.close();
     }
@@ -147,7 +381,7 @@
 
     /** 撤销回到模态窗口时保留可操作焦点；关闭窗口的撤销由主终端接管反馈。 */
     announceUndo(message) {
-      if (!this.dialog.open) return false;
+      if (!this.isActive()) return false;
       this.feedback.textContent = message; this.feedback.classList.remove('error');
       (this.undo.disabled ? this.closeButton : this.undo).focus({ preventScroll: true });
       return true;
@@ -162,64 +396,249 @@
 
     update() {
       const data = this.platform.data, actor = this.readActor();
-      const count = data.requests.filter(request => request.status === 'open').length;
-      this.trigger.textContent = 'PR 审核' + (count ? '（' + count + '）' : '') + (data.protected ? ' · 已保护' : '');
+      const openCount = data.requests.filter(request => request.status === 'open').length;
+      if (this.host) {
+        this.trigger.textContent = '代码仓库' + (openCount ? '（' + openCount + ' 待审）' : '') + (data.protected ? ' · 已保护' : '');
+        this.tabButton.textContent = '⑂ 合并请求' + (openCount ? '（' + openCount + '）' : '');
+      } else {
+        this.trigger.textContent = 'PR 审核' + (openCount ? '（' + openCount + '）' : '') + (data.protected ? ' · 已保护' : '');
+      }
       this.identity.value = actor; this.protection.checked = data.protected; this.protection.disabled = actor !== 'integrator';
-      this.protectionNote.textContent = actor !== 'integrator' ? '切换合并负责人配置保护。' : 'PR 合并始终要求审核、讨论解决、版本同步及检查通过。';
+      this.protectionNote.textContent = actor !== 'integrator' ? '切换合并负责人配置分支保护。' : '合并请求始终要求审批、讨论解决、分支同步及检查通过。';
       this.undo.disabled = !this.canUndo();
       this.undo.title = this.readUndo();
       this.undoPreview.textContent = this.undo.title;
-      if (!this.dialog.open) return;
-      const requests = data.requests.filter(request => this.filter.value === 'all' || request.status === this.filter.value).slice().reverse();
-      this.list.replaceChildren(...requests.map(request => {
-        const row = button('#' + request.id + ' ' + request.title + ' · ' + stateName(request), () => {
-          this.selected = request.id; this.creating = false; this.tab = 'conversation'; this.update();
-        }, 'pr-list-item');
-        row.setAttribute('aria-current', String(request.id === this.selected)); return row;
-      }));
-      if (!requests.length) this.list.append(make('p', 'pr-muted', '暂无此类 PR'));
-      const branches = Object.keys(this.platform.sim.state.remote.branches).sort().map(name => [name, name]);
-      const current = this.readBranch();
-      options(this.source, branches, this.compose.source || (current !== 'main' && current !== 'dev' ? current : branches.find(([name]) => !['main', 'dev'].includes(name))?.[0]));
-      options(this.target, branches, this.compose.target || (this.source.value === 'dev' ? 'main' : 'dev'));
-      this.title.value = this.compose.title || ''; this.body.value = this.compose.body || ''; this.draft.checked = Boolean(this.compose.draft);
-      this.form.hidden = !this.creating;
-      this.detail.hidden = this.creating;
-      this.guide.hidden = !this.creating && data.requests.some(item => item.id === this.selected);
-      if (this.creating) return;
-      const request = data.requests.find(item => item.id === this.selected);
-      this.detail.replaceChildren();
-      if (!request) {
-        this.detail.append(make('h3', '', '选择或创建 PR'), make('p', '', '推送功能分支后即可创建 PR。'));
-        return;
-      }
-      this.renderRequest(request, actor);
+      if (!this.isActive()) return;
+
+      const selectedRequest = data.requests.find(item => item.id === this.selected) || null;
+      if (!selectedRequest) this.selected = null;
+      const mode = this.creating ? 'create' : selectedRequest ? 'detail' : 'list';
+      this.listPage.hidden = mode !== 'list';
+      this.createPage.hidden = mode !== 'create';
+      this.detailPage.hidden = mode !== 'detail';
+      if (mode === 'list') this.renderList(data, actor);
+      else if (mode === 'create') this.renderCreate(actor);
+      else this.renderDetail(selectedRequest, actor);
+      if (!this.dialog.contains(document.activeElement)) this.focusPage(mode);
     }
 
-    renderRequest(request, actor) {
+    renderList(data, actor) {
+      const counts = {
+        open: data.requests.filter(r => r.status === 'open').length,
+        merged: data.requests.filter(r => r.status === 'merged').length,
+        closed: data.requests.filter(r => r.status === 'closed').length,
+        all: data.requests.length
+      };
+      this.filterTabs.replaceChildren(...[['open', '开放'], ['merged', '已合并'], ['closed', '已关闭'], ['all', '全部']].map(([key, caption]) => {
+        const tab = button(caption + ' ' + counts[key], () => {
+          this.filter = key; this.update();
+          this.focusPage('list');
+        }, 'pr-filter-tab');
+        tab.setAttribute('aria-pressed', String(this.filter === key));
+        return tab;
+      }));
+      const requests = data.requests.filter(request => this.filter === 'all' || request.status === this.filter).slice().reverse();
+      this.list.replaceChildren(...requests.map(request => {
+        // 开放 PR 通过 eligibility 一次拿到差异统计、冲突和审批结果，避免重复计算 diff。
+        const summary = request.status === 'open'
+          ? this.platform.eligibility(request, actor)
+          : this.platform.inspect(request);
+        const latest = this.latestReviews(request);
+        const hasChanges = [...latest.values()].some(review => review.decision === 'changes');
+        const unresolved = request.comments.filter(item => item.thread && !item.resolved).length;
+        const pipe = pipelineSummary(request.checks);
+        const row = make('button', 'pr-list-row');
+        row.type = 'button';
+        row.addEventListener('click', () => {
+          this.selected = request.id; this.creating = false; this.tab = 'conversation'; this.update();
+          this.scroller.scrollTop = 0;
+          this.focusPage('detail');
+        });
+        const left = make('div', 'pr-list-main');
+        const headline = make('div', 'pr-list-headline');
+        headline.append(
+          make('span', 'pr-status ' + statusKind(request), stateName(request)),
+          make('strong', 'pr-list-title', '#' + request.id + ' ' + request.title)
+        );
+        const meta = make('p', 'pr-list-meta');
+        const reviewerNames = (request.reviewers || []).map(actorName).join('、');
+        meta.append(
+          make('span', '', '!' + request.id + ' · ' + actorName(request.author) + ' 发起 · '),
+          make('code', 'pr-ref', request.source), make('span', '', ' → '), make('code', 'pr-ref', request.target),
+          make('span', '', reviewerNames ? ' · 审核人：' + reviewerNames : '')
+        );
+        left.append(headline, meta);
+
+        const right = make('div', 'pr-list-badges');
+        if (request.status === 'open') {
+          if (hasChanges) right.append(make('span', 'pr-check-badge failure', '要求修改'));
+          right.append(make('span', 'pr-mini-pill ' + (!hasChanges && summary.approvals.length ? 'success' : ''), '批准 ' + summary.approvals.length + '/1'));
+          if (summary.conflict) right.append(make('span', 'pr-check-badge failure', '有冲突'));
+          if (unresolved) right.append(make('span', 'pr-mini-pill warning', unresolved + ' 待解决'));
+          right.append(make('span', 'pr-check-badge ' + pipe.state, 'CI ' + pipe.label));
+        } else if (request.status === 'merged') {
+          right.append(make('span', 'pr-mini-pill merged', strategyLabel(request.merged.strategy)));
+        }
+        right.append(statNode(summary.added, summary.removed));
+        row.append(left, right);
+        return row;
+      }));
+      if (!requests.length) {
+        const empty = make('div', 'pr-empty');
+        empty.append(
+          make('strong', '', this.filter === 'open' ? '暂无开放中的合并请求' : '当前筛选下暂无合并请求'),
+          make('p', 'pr-muted', '先在功能分支完成 commit 并 git push -u origin <分支>，再点击右上角「新建合并请求」。')
+        );
+        this.list.append(empty);
+      }
+    }
+
+    renderCreate(actor) {
+      const branches = Object.keys(this.platform.sim.state.remote.branches).sort().map(name => [name, name]);
+      const current = this.readBranch();
+      const defaultSource = current && current !== 'main' && current !== 'dev' && branches.some(([name]) => name === current)
+        ? current : branches.find(([name]) => !['main', 'dev'].includes(name))?.[0];
+      options(this.source, branches, this.compose.source || defaultSource);
+      options(this.target, branches, this.compose.target || (this.source.value === 'dev' ? 'main' : 'dev'));
+      this.title.value = this.compose.title || '';
+      this.bodyInput.value = this.compose.body || '';
+      this.draft.checked = Boolean(this.compose.draft);
+      this.squashInput.checked = Boolean(this.compose.squash);
+      const selectedReviewers = Array.isArray(this.compose.reviewers)
+        ? this.compose.reviewers.filter(item => item !== actor && Object.hasOwn(names, item))
+        : (actor === 'integrator' ? [] : ['integrator']);
+      this.reviewerBox.replaceChildren(...Object.keys(names).filter(item => item !== actor).map(candidate => {
+        const box = make('input'); box.type = 'checkbox'; box.value = candidate;
+        box.id = 'pr-pick-reviewer-' + candidate;
+        box.checked = selectedReviewers.includes(candidate);
+        box.addEventListener('change', () => {
+          this.compose.reviewers = [...this.reviewerBox.querySelectorAll('input[type="checkbox"]:checked')].map(el => el.value);
+        });
+        const row = make('label', 'pr-check-option');
+        row.append(box, actorBadge(candidate));
+        return row;
+      }));
+      this.syncCreatePreview();
+    }
+
+    syncCreatePreview() {
+      const source = this.source.value, target = this.target.value;
+      const protectedSource = ['main', 'dev'].includes(source);
+      this.deleteSourceInput.disabled = protectedSource;
+      this.deleteSourceInput.checked = protectedSource ? false : Boolean(this.compose.deleteSource);
+      this.deleteSourceHint.textContent = protectedSource ? '公共分支 main / dev 不会在合并后自动删除。' : '';
+
+      const preview = this.platform.preview(source, target);
+      this.createRouteSummary.classList.toggle('is-error', !preview.ok);
+      this.createRouteSummary.classList.toggle('is-warning', preview.ok && Boolean(preview.behind || preview.conflict));
+      if (!preview.ok) {
+        this.createRouteSummary.textContent = preview.error;
+      } else {
+        const notes = ['将把 ' + preview.commits.length + ' 个提交、' + preview.files.length + ' 个文件（+' + preview.added + ' −' + preview.removed + '）合并至 ' + target];
+        if (preview.conflict) notes.push(preview.conflict + '（创建后需在作者分支合并最新 ' + target + ' 解决）');
+        else if (preview.behind) notes.push('来源分支落后于 ' + target + '，合并前需同步目标分支');
+        this.createRouteSummary.textContent = notes.join(' · ');
+      }
+
+      this.createPreview.replaceChildren();
+      if (!preview.mergeBase || !preview.commits.length) return;
+      const bar = make('div', 'pr-preview-bar');
+      bar.append(make('h4', '', '变更预览'));
+      const tabs = make('div', 'pr-tabs pr-preview-tabs');
+      for (const [key, caption] of [['files', '文件变化（' + preview.files.length + '）'], ['commits', '提交（' + preview.commits.length + '）']]) {
+        const tab = button(caption, () => { this.previewTab = key; this.syncCreatePreview(); });
+        tab.setAttribute('aria-pressed', String(this.previewTab === key));
+        tabs.append(tab);
+      }
+      bar.append(tabs, statNode(preview.added, preview.removed));
+      this.createPreview.append(bar);
+      if (this.previewTab === 'commits') {
+        const list = make('div', 'pr-commit-list');
+        for (const commit of preview.commits) {
+          const row = make('div', 'pr-commit-row');
+          row.append(make('code', 'pr-ref', commit.id), make('span', 'pr-commit-msg', commit.message), make('code', 'pr-muted', commit.hash));
+          list.append(row);
+        }
+        this.createPreview.append(list);
+      } else {
+        const diff = make('div', 'pr-diff');
+        const remote = this.platform.sim.state.remote;
+        root.GitGraphViewer.renderCommit(diff, remote.commits[preview.head], { commits: remote.commits, remote }, { compareBase: preview.mergeBase });
+        this.createPreview.append(diff);
+      }
+    }
+
+    renderDetail(request, actor) {
+      this.detailPage.replaceChildren();
       const view = this.platform.inspect(request);
-      const title = make('h3', '', request.title + ' #' + request.id); title.id = 'pr-request-title';
+      const mutable = request.status === 'open', owner = actor === request.author || actor === 'integrator';
+      const pipe = pipelineSummary(request.checks);
+
+      const navBar = make('div', 'pr-page-bar pr-detail-nav');
+      const leftNav = make('div', 'pr-bar-left');
+      const back = button('← 返回列表', () => this.openList());
+      back.id = 'pr-back';
+      leftNav.append(back, make('span', 'pr-muted', '合并请求 !' + request.id));
+      const rightNav = make('div', 'pr-actions');
+      if (mutable && owner) {
+        rightNav.append(
+          button(request.draft ? '准备好审核' : '转为草稿', () => this.act('draft', { draft: !request.draft }, '更新草稿状态')),
+          button('关闭 PR', () => this.act('close', {}, '关闭 PR'))
+        );
+      }
+      if (request.status === 'closed' && owner && this.closedState(request).canReopen) {
+        rightNav.append(button('重新打开', () => this.act('reopen', {}, '重开 PR')));
+      }
+      if (this.host && Object.hasOwn(this.platform.sim.state.remote.branches, request.source)) {
+        const browseCode = button('浏览分支代码', () => this.host.openBranch('remote', request.source), 'button quiet small');
+        browseCode.id = 'pr-view-code';
+        rightNav.append(browseCode);
+      }
+      const createShortcut = button('＋ 新建合并请求', () => this.startCreate(), 'button quiet small');
+      createShortcut.id = 'pr-new-detail';
+      rightNav.append(createShortcut);
+      navBar.append(leftNav, rightNav);
+      this.detailPage.append(navBar);
+
+      const title = make('h3', 'pr-detail-title', request.title + ' #' + request.id); title.id = 'pr-request-title';
       const meta = make('p', 'pr-meta');
-      meta.append(make('span', 'pr-status ' + (request.draft ? 'draft' : request.status), stateName(request)),
+      meta.append(
+        make('span', 'pr-status ' + statusKind(request), stateName(request)),
         make('span', '', actor === request.author ? '你发起' : actorName(request.author) + ' 发起'),
-        make('code', 'pr-ref', request.source), make('span', '', '→'), make('code', 'pr-ref', request.target));
-      this.detail.append(title, meta);
+        make('span', '', '请求将'), make('code', 'pr-ref', request.source),
+        make('span', '', '合并至'), make('code', 'pr-ref', request.target),
+        make('span', 'pr-muted', (request.head || '已删除') + ' / ' + (request.base || '已删除'))
+      );
+      this.detailPage.append(title, meta);
+
       const tabs = make('nav', 'pr-tabs');
       tabs.setAttribute('aria-label', 'PR 详情');
-      for (const [key, caption] of [['conversation', '对话'], ['commits', '提交（' + view.commits.length + '）'], ['checks', '检查'], ['files', '文件变化（' + view.files.length + '）']]) {
+      const tabDefs = [
+        ['conversation', '概览'],
+        ['commits', '提交（' + view.commits.length + '）'],
+        ['checks', '流水线 · ' + pipe.label],
+        ['files', '文件变化（' + view.files.length + '）']
+      ];
+      for (const [key, caption] of tabDefs) {
         const tab = button(caption, () => this.selectTab(key));
         tab.id = 'pr-tab-' + key;
-        tab.setAttribute('aria-pressed', String(this.tab === key)); tabs.append(tab);
+        tab.setAttribute('aria-pressed', String(this.tab === key));
+        if (key === 'checks') tab.classList.add('pr-tab-check-' + pipe.state);
+        tabs.append(tab);
       }
-      this.detail.append(tabs);
+      this.detailPage.append(tabs);
+
       if (this.tab === 'files') return this.renderFiles(request, actor, view);
-      if (this.tab === 'checks') return this.renderChecks(request, actor);
-      if (this.tab === 'commits') {
-        if (!view.commits.length) this.detail.append(make('p', 'pr-muted', '没有可查看的提交。'));
-        for (const commit of view.commits) this.detail.append(make('p', 'pr-commit', commit.id + ' · ' + commit.message));
-        return;
-      }
-      this.renderConversation(request, actor, view);
+
+      const grid = make('div', 'pr-detail-grid');
+      const main = make('div', 'pr-detail-main');
+      const side = this.renderSidebar(request, actor, view);
+      grid.append(main, side);
+      this.detailPage.append(grid);
+
+      if (this.tab === 'checks') return this.renderChecks(main, request, actor);
+      if (this.tab === 'commits') return this.renderCommits(main, view);
+      this.renderOverview(main, request, actor, view);
     }
 
     /** 切换详情分区时将焦点放回新分区入口，避免重绘后焦点落回整个弹窗。 */
@@ -228,16 +647,391 @@
       this.tab = key;
       this.update();
       document.getElementById('pr-tab-' + key)?.focus({ preventScroll: true });
-      this.dialog.scrollTop = 0;
+      this.scroller.scrollTop = 0;
+    }
+
+    latestReviews(request) {
+      const latest = new Map();
+      request.reviews.filter(review => review.decision !== 'comment').forEach(review => latest.set(review.actor, review));
+      return latest;
+    }
+
+    closedState(request) {
+      const branches = this.platform.sim.state.remote.branches;
+      const hasSource = Object.hasOwn(branches, request.source);
+      const hasTarget = Object.hasOwn(branches, request.target);
+      if (!hasSource && !hasTarget) {
+        return { canReopen: false, message: '该合并请求已关闭，远程来源分支与目标分支均已删除，无法重新打开。' };
+      }
+      if (!hasSource) {
+        return { canReopen: false, message: '该合并请求已关闭，远程来源分支 ' + request.source + ' 已删除，无法重新打开。' };
+      }
+      if (!hasTarget) {
+        return { canReopen: false, message: '该合并请求已关闭，远程目标分支 ' + request.target + ' 已删除，无法重新打开。' };
+      }
+      if (this.platform.repository().isAncestor(branches[request.source], branches[request.target])) {
+        return { canReopen: false, message: '该合并请求已关闭，来源提交已通过其他路径合入目标分支，无法重新打开。' };
+      }
+      const duplicate = this.platform.data.requests.find(item => item.id !== request.id && item.status === 'open' && item.source === request.source && item.target === request.target);
+      if (duplicate) {
+        return { canReopen: false, message: '该合并请求已关闭，相同来源与目标已有开放合并请求 #' + duplicate.id + '。' };
+      }
+      return { canReopen: true, message: '该合并请求已关闭，远程来源分支与提交仍保留。' };
+    }
+
+    renderSidebar(request, actor, view) {
+      const aside = make('aside', 'pr-meta-sidebar');
+      const owner = actor === request.author || actor === 'integrator';
+      const latest = this.latestReviews(request);
+      const assigned = request.reviewers || [];
+      const renderReviewerRow = member => {
+        const review = latest.get(member);
+        let state = 'idle', caption = '待审核';
+        if (review) {
+          const stale = review.dismissed || review.head !== request.head || review.mergeBase !== view.mergeBase;
+          if (review.decision === 'changes') { state = 'failure'; caption = '要求修改'; }
+          else if (stale) { state = 'pending'; caption = '批准已失效'; }
+          else { state = 'success'; caption = '已批准'; }
+        }
+        const row = make('div', 'pr-side-reviewer');
+        row.append(actorBadge(member), make('span', 'pr-check-badge ' + state, caption));
+        return row;
+      };
+
+      const authorBlock = make('div', 'pr-side-block');
+      authorBlock.append(make('h5', '', '发起人'), actorBadge(request.author));
+
+      const reviewerBlock = make('div', 'pr-side-block pr-side-assigned');
+      reviewerBlock.append(make('h5', '', '审核人（Reviewers）'));
+      if (!assigned.length) {
+        reviewerBlock.append(make('p', 'pr-muted', '未指定，任意其他身份均可审核'));
+      } else {
+        for (const member of assigned) reviewerBlock.append(renderReviewerRow(member));
+      }
+      if (request.status === 'open' && owner) {
+        const editReviewers = make('details', 'pr-side-edit');
+        editReviewers.append(make('summary', '', '调整审核人'));
+        const picks = make('div', 'pr-reviewer-picks');
+        for (const candidate of Object.keys(names).filter(item => item !== request.author)) {
+          const box = make('input'); box.type = 'checkbox'; box.value = candidate;
+          box.checked = assigned.includes(candidate);
+          const row = make('label', 'pr-check-option');
+          row.append(box, make('span', '', actorName(candidate)));
+          picks.append(row);
+        }
+        editReviewers.append(picks, button('保存审核人', () => {
+          const next = [...picks.querySelectorAll('input[type="checkbox"]:checked')].map(el => el.value);
+          this.act('reviewers', { reviewers: next }, '更新审核人');
+        }));
+        reviewerBlock.append(editReviewers);
+      }
+
+      const otherReviewers = [...latest.keys()].filter(member => !assigned.includes(member));
+      const historyBlock = otherReviewers.length ? make('div', 'pr-side-block pr-side-history') : null;
+      if (historyBlock) {
+        historyBlock.append(make('h5', '', '其他已参与审核'));
+        for (const member of otherReviewers) historyBlock.append(renderReviewerRow(member));
+      }
+
+      const diffBlock = make('div', 'pr-side-block');
+      diffBlock.append(make('h5', '', '变更统计'), make('p', 'pr-side-stat', view.commits.length + ' 个提交 · ' + view.files.length + ' 个文件'), statNode(view.added, view.removed));
+
+      const branchBlock = make('div', 'pr-side-block');
+      branchBlock.append(
+        make('h5', '', '分支与保护'),
+        make('p', 'pr-side-stat', request.source + ' → ' + request.target),
+        make('p', 'pr-muted', this.platform.data.protected ? 'main / dev 已开启分支保护' : '当前未开启直接推送保护')
+      );
+
+      aside.append(authorBlock, reviewerBlock);
+      if (historyBlock) aside.append(historyBlock);
+      aside.append(diffBlock, branchBlock);
+      return aside;
+    }
+
+    renderCommits(container, view) {
+      const card = make('section', 'pr-card');
+      card.append(make('h4', '', '包含的提交（' + view.commits.length + '）'));
+      if (!view.commits.length) card.append(make('p', 'pr-muted', '没有可查看的提交。'));
+      const list = make('div', 'pr-commit-list');
+      for (const commit of view.commits) {
+        const row = make('div', 'pr-commit-row pr-commit');
+        row.append(make('code', 'pr-ref', commit.id), make('span', 'pr-commit-msg', commit.message), make('code', 'pr-muted', commit.hash));
+        list.append(row);
+      }
+      card.append(list);
+      container.append(card);
+    }
+
+    renderOverview(container, request, actor, view) {
+      const owner = actor === request.author || actor === 'integrator';
+      const descCard = make('section', 'pr-card pr-desc-card');
+      descCard.append(make('h4', '', '合并请求说明'), make('p', 'pr-description', request.body || '未填写说明。'));
+      if (request.status === 'open' && owner) {
+        const edit = make('details', 'pr-edit');
+        edit.append(make('summary', '', '编辑标题与说明'));
+        const editTitle = input('input', 'pr-edit-title', 160), editBody = input('textarea', 'pr-edit-body', 4000);
+        editTitle.value = this.drafts['edit-title'] ?? request.title; editBody.value = this.drafts['edit-body'] ?? request.body;
+        editTitle.addEventListener('input', () => { this.drafts['edit-title'] = editTitle.value; });
+        editBody.addEventListener('input', () => { this.drafts['edit-body'] = editBody.value; });
+        edit.append(label('标题', editTitle), label('说明', editBody), button('保存说明', () => {
+          const result = this.act('edit', { title: editTitle.value, body: editBody.value }, '更新 PR 说明');
+          if (result.ok) { delete this.drafts['edit-title']; delete this.drafts['edit-body']; this.update(); }
+        }));
+        descCard.append(edit);
+      }
+      container.append(descCard);
+
+      this.renderMergeWidget(container, request, actor, view);
+      this.renderDiscussion(container, request, view);
+      this.renderTimeline(container, request);
+    }
+
+    renderMergeWidget(container, request, actor, view) {
+      const section = make('section', 'pr-card pr-merge-widget');
+      const owner = actor === request.author || actor === 'integrator';
+      if (request.status === 'merged') {
+        section.append(
+          make('h4', '', '合并状态'),
+          make('p', 'pr-success', '已通过 ' + strategyLabel(request.merged.strategy) + ' 合并至 ' + request.target + '（' + request.merged.id + '）。请回到各身份执行 fetch 并同步本地分支。')
+        );
+        if (owner && !['main', 'dev'].includes(request.source) && Object.hasOwn(this.platform.sim.state.remote.branches, request.source)) {
+          section.append(button('删除远程来源分支', () => this.act('delete-source', {}, '清理远程分支')));
+        }
+        container.append(section);
+        return;
+      }
+      if (request.status === 'closed') {
+        section.append(make('h4', '', '合并状态'), make('p', 'pr-muted', this.closedState(request).message));
+        container.append(section);
+        return;
+      }
+
+      const managing = actor === 'integrator';
+      const defaultStrategy = this.drafts.strategy || (request.squash ? 'squash' : 'merge');
+      const status = this.platform.eligibility(request, actor, managing ? defaultStrategy : undefined, view);
+      const latest = this.latestReviews(request);
+      const hasChangesRequested = [...latest.values()].some(review => review.decision === 'changes');
+      const unresolved = request.comments.filter(item => item.thread && !item.resolved).length;
+      const pipe = pipelineSummary(request.checks);
+      const behind = Boolean(request.base && request.head && !this.platform.repository().isAncestor(request.base, request.head));
+
+      section.append(make('h4', '', '合并检查清单'));
+      const widgetList = make('div', 'pr-widget-rows');
+      const addRow = (state, heading, detail, actions = []) => {
+        const row = make('div', 'pr-widget-row is-' + state);
+        const icon = make('span', 'pr-widget-icon', state === 'success' ? '✓' : state === 'failure' ? '✕' : state === 'pending' ? '●' : '○');
+        const copy = make('div', 'pr-widget-copy');
+        copy.append(make('strong', '', heading), make('span', 'pr-muted', detail));
+        row.append(icon, copy);
+        if (actions.length) {
+          const group = make('div', 'pr-widget-actions');
+          group.append(...actions);
+          row.append(group);
+        }
+        widgetList.append(row);
+      };
+
+      // 1. 流水线 / 检查
+      addRow(pipe.state, '流水线检查', pipe.text, [button('查看流水线', () => this.selectTab('checks'))]);
+
+      // 2. 代码审批（GitLab 风格：概览页可直接快捷批准，也可跳去文件变化做完整审核）
+      const approvalState = request.draft ? 'pending' : hasChangesRequested ? 'failure' : status.approvals.length ? 'success' : 'idle';
+      const approvalDetail = request.draft
+        ? '草稿状态，准备好审核后方可批准'
+        : hasChangesRequested
+          ? '有审核人要求修改，须由原审核人重新批准（有效批准 ' + status.approvals.length + ' / 1）'
+          : status.approvals.length
+            ? '有效批准 ' + status.approvals.length + ' / 1（' + status.approvals.map(item => actorName(item.actor)).join('、') + '）'
+            : '需要至少一位其他身份批准最新改动（0 / 1）';
+      const alreadyApproved = status.approvals.some(item => item.actor === actor);
+      const reviewActions = [];
+      if (actor !== request.author) {
+        if (!request.draft) {
+          const quickApprove = button(
+            alreadyApproved ? '已批准' : '批准',
+            () => this.act('review', { decision: 'approve', body: '' }, '批准改动'),
+            alreadyApproved ? 'button quiet small' : 'button primary small'
+          );
+          quickApprove.id = 'pr-quick-approve';
+          quickApprove.disabled = alreadyApproved;
+          if (alreadyApproved) quickApprove.title = '当前身份已批准最新改动，无需重复批准；若来源有新推送使批准失效，按钮会重新启用';
+          reviewActions.push(quickApprove);
+        }
+        const goReview = button(alreadyApproved ? '查看文件变化' : '去文件变化审核', () => {
+          this.drafts['review-open'] = !alreadyApproved;
+          this.selectTab('files');
+        });
+        goReview.id = 'pr-go-review';
+        reviewActions.push(goReview);
+      }
+      addRow(approvalState, '代码审批', approvalDetail, reviewActions);
+
+      // 3. 讨论解决
+      addRow(unresolved ? 'failure' : 'success', '审核讨论', unresolved ? '还有 ' + unresolved + ' 个待解决讨论' : '所有审核讨论均已解决');
+
+      // 4. 分支同步与冲突
+      const branchState = view.conflict || behind || !view.commits.length ? 'failure' : 'success';
+      const branchDetail = view.conflict
+        ? view.conflict
+        : behind
+          ? '来源分支落后于 ' + request.target + '，需同步最新目标分支并推送'
+          : !view.commits.length
+            ? '来源没有尚未合入目标的提交'
+            : '已包含最新 ' + request.target + ' 提交，无合并冲突';
+      addRow(branchState, '分支同步与冲突', branchDetail);
+      section.append(widgetList);
+
+      const reasons = make('ul', 'pr-gates'); reasons.id = 'pr-gates';
+      for (const reason of status.reasons) reasons.append(make('li', '', reason));
+      if (status.reasons.length) section.append(reasons);
+      else {
+        section.append(make('p', 'pr-success', managing ? '✓ 全部合并条件已满足，可以执行合并。' : '✓ 全部合并条件已满足，等待合并负责人执行合并。'));
+      }
+
+      if (managing) {
+        const mergeBar = make('div', 'pr-merge-controls');
+        const strategy = input('select', 'pr-merge-strategy');
+        options(strategy, [['merge', '创建合并提交（--no-ff）'], ['squash', '压缩为一个提交（Squash）'], ['rebase', '变基合并（重写普通提交）']], defaultStrategy);
+        strategy.addEventListener('change', () => { this.drafts.strategy = strategy.value; this.update(); });
+
+        const protectedSource = ['main', 'dev'].includes(request.source);
+        const delBox = input('input', 'pr-merge-delete-source'); delBox.type = 'checkbox';
+        delBox.disabled = protectedSource;
+        delBox.checked = protectedSource ? false : Boolean(this.drafts.deleteSource ?? request.deleteSource);
+        delBox.addEventListener('change', () => { this.drafts.deleteSource = delBox.checked; });
+
+        const merge = button('合并 PR', () => this.act('merge', { strategy: strategy.value, deleteSource: delBox.checked }, '合并 PR'), 'button primary');
+        merge.id = 'pr-merge'; merge.disabled = !status.canMerge;
+        mergeBar.append(label('合并方式', strategy), label('合并后删除来源分支', delBox), merge);
+        section.append(mergeBar);
+      }
+
+      if (actor === request.author) {
+        const guide = make('details', 'pr-sync-guide');
+        if (view.conflict || behind) guide.open = true;
+        guide.append(make('summary', '', '需要同步功能分支或处理冲突？'));
+        guide.append(make('p', 'pr-muted', '回到作者仓库，在功能分支同步目标。已发布的分支建议 merge；解决冲突后 add、commit 再 push。下列按钮只填命令。'));
+        for (const command of ['git fetch origin', 'git switch ' + root.GitCommandAssist.quote(request.source), 'git merge ' + root.GitCommandAssist.quote('origin/' + request.target), 'git push']) {
+          guide.append(button(command, () => { this.dialog.close(); this.onCommand(command, request.author); }));
+        }
+        section.append(guide);
+      }
+      container.append(section);
+    }
+
+    renderDiscussion(container, request, view) {
+      const section = make('section', 'pr-card');
+      section.append(make('h4', '', '评审意见与讨论'));
+      const mutable = request.status === 'open', latest = this.latestReviews(request);
+      for (const review of latest.values()) {
+        const stale = review.dismissed || review.head !== request.head || review.mergeBase !== view.mergeBase;
+        const caption = review.decision === 'changes' ? '要求修改' : stale ? '批准已失效，需重新审核' : '已批准';
+        section.append(make('p', 'pr-review-state', actorName(review.actor) + ' · ' + caption + ' · ' + review.head + (review.body ? '：' + review.body : '')));
+      }
+      if (!latest.size) section.append(make('p', 'pr-muted', '尚无正式审核结论。'));
+      for (const review of request.reviews.filter(item => item.decision === 'comment')) {
+        section.append(make('p', 'pr-description pr-review-comment', actorName(review.actor) + ' · 审核评论 · ' + review.head + '：' + review.body));
+      }
+      for (const note of request.comments.filter(item => !item.thread)) {
+        section.append(make('p', 'pr-description pr-note-comment', actorName(note.actor) + ' · 评论 · ' + note.head + '：' + note.body));
+      }
+      for (const comment of request.comments.filter(item => item.thread)) section.append(this.renderThread(comment, request, view));
+      if (mutable) {
+        const comment = this.fieldDraft('comment-body', '发表普通评论');
+        section.append(comment.group, button('发表评论', () => {
+          const result = this.act('comment', { body: comment.field.value, thread: false }, '发表评论');
+          if (result.ok) {
+            delete this.drafts['comment-body'];
+            this.update();
+          }
+        }));
+      }
+      container.append(section);
+    }
+
+    renderThread(comment, request, view) {
+      const thread = make('div', 'pr-thread' + (comment.resolved ? ' is-resolved' : ''));
+      const line = comment.side ? ' · ' + lineName(comment.side, comment.line) : comment.line ? ' · 第 ' + comment.line + ' 行' : '';
+      const old = comment.head !== request.head || (comment.mergeBase && comment.mergeBase !== view.mergeBase);
+      thread.append(make('strong', '', '#' + comment.id + ' ' + actorName(comment.actor) + ' · ' + (comment.path || '整体讨论') + line +
+        (old ? ' · 旧版本 ' + comment.head : '') + (comment.resolved ? ' · 已解决' : ' · 待解决')), make('p', '', comment.body));
+      for (const reply of comment.replies || []) thread.append(make('p', '', actorName(reply.actor) + '：' + reply.body));
+      if (request.status === 'open') {
+        const reply = this.fieldDraft('reply-' + comment.id, '回复讨论');
+        thread.append(reply.group, button('回复 #' + comment.id, () => {
+          const result = this.act('reply', { comment: comment.id, body: reply.field.value }, '回复讨论');
+          if (result.ok) { delete this.drafts['reply-' + comment.id]; this.update(); }
+        }), button(comment.resolved ? '重新打开讨论' : '解决讨论', () => this.act('resolve', { comment: comment.id, resolved: !comment.resolved }, '更新讨论状态')));
+      }
+      return thread;
+    }
+
+    renderChecks(container, request, actor) {
+      const section = make('section', 'pr-card');
+      section.append(make('h4', '', '流水线状态（Pipeline / 模拟 CI）'));
+      const check = request.checks;
+      if (check) {
+        section.append(
+          make('p', 'pr-muted', '流水线 #' + check.token + ' · 绑定版本 ' + check.head + ' + ' + check.base + ' · 两项检查独立运行，均须通过才满足合并门禁（模拟业务测试通过不会覆盖预合并失败）。')
+        );
+        const stages = make('div', 'pr-pipeline-stages');
+        const makeStage = (name, state, detail) => {
+          const card = make('div', 'pr-stage-card is-' + state);
+          const head = make('div', 'pr-stage-head');
+          head.append(make('strong', '', name), make('span', 'pr-check-badge ' + state, checkName(state)));
+          card.append(head);
+          if (detail) card.append(make('p', '', detail));
+          return card;
+        };
+        stages.append(
+          makeStage('自动检查 · 预合并与冲突标记', check.structure, check.detail || '虚拟合并无冲突、无残留标记'),
+          makeStage('手动模拟 · 模拟业务测试', check.business, check.report || (check.business === 'pending' ? '等待合并负责人录入模拟测试结果' : ''))
+        );
+        section.append(stages);
+      } else {
+        section.append(make('p', 'pr-check-state', '当前版本尚无流水线记录；来源或目标更新后需要重新运行。'));
+      }
+      container.append(section);
+      if (request.status !== 'open' || actor !== 'integrator') return;
+      const controls = make('section', 'pr-card');
+      controls.append(make('h4', '', '实验室 · 模拟 CI 控制台'), make('p', 'pr-muted', '离线环境不执行真实构建；由合并负责人触发检查并录入模拟业务测试结果。'));
+      const run = button('运行模拟检查', () => this.act('checks', {}, '运行模拟检查'), 'button primary small'); run.id = 'pr-run-checks'; run.disabled = request.draft;
+      controls.append(run);
+      if (check?.business === 'pending') {
+        const reportKey = 'check-report-' + check.token;
+        const report = this.fieldDraft('check-report', '模拟测试记录（必填，例如验证场景及预期结果）', 2000, reportKey);
+        controls.append(report.group);
+        for (const [outcome, caption] of [['success', '模拟测试通过'], ['failure', '模拟测试失败']]) {
+          const complete = button(caption, () => {
+            const result = this.act('check-result', { token: check.token, outcome, report: report.field.value }, caption);
+            if (result.ok) { delete this.drafts[reportKey]; this.update(); }
+          }, outcome === 'success' ? 'button primary small' : 'button quiet small');
+          complete.id = 'pr-check-' + outcome; controls.append(complete);
+        }
+      }
+      container.append(controls);
     }
 
     renderFiles(request, actor, view) {
       if (!view.mergeBase) {
-        this.detail.append(make('p', '', '当前来源或目标快照不可用。'));
+        this.detailPage.append(make('p', 'pr-muted', '当前来源或目标快照不可用。'));
         return;
       }
       const mutable = request.status === 'open';
-      if (mutable && actor !== request.author) this.renderReviewForm(request);
+      const toolbar = make('div', 'pr-files-toolbar');
+      const summary = make('div', 'pr-files-summary');
+      summary.append(make('strong', '', '共 ' + view.files.length + ' 个文件变化'), statNode(view.added, view.removed));
+      toolbar.append(summary);
+      let reviewForm = null;
+      if (mutable && actor !== request.author) {
+        const panel = this.buildReviewPanel(request);
+        toolbar.append(panel.toggle);
+        reviewForm = panel.form;
+      }
+      this.detailPage.append(toolbar);
+      if (reviewForm) this.detailPage.append(reviewForm);
+
       const diff = make('div', 'pr-diff');
       diff.id = 'pr-diff';
       const remote = this.platform.sim.state.remote;
@@ -250,7 +1044,6 @@
         if (!anchors.has(key)) anchors.set(key, []);
         anchors.get(key).push(comment);
       }
-      // 草稿按当前差异基线绑定，推送后不会误把旧行意见发表到新行。
       const discussionAt = (path, side, line) => {
         const key = keyFor({ path, side, line });
         const draftKey = JSON.stringify([request.head, view.mergeBase, key]);
@@ -287,16 +1080,16 @@
           row.parentNode.append(commentRow);
         }
       });
-      this.detail.append(diff);
+      this.detailPage.append(diff);
     }
 
-    renderReviewForm(request) {
-      const panel = make('section', 'pr-review-panel');
+    buildReviewPanel(request) {
       const form = make('form', 'pr-review-form');
       form.id = 'pr-review-form';
       const review = this.fieldDraft('review-body', '整体审核意见');
-      const options = make('fieldset', 'pr-review-options');
-      options.append(make('legend', '', '审核结论'));
+      const side = make('div', 'pr-review-side');
+      const optionsBox = make('fieldset', 'pr-review-options');
+      optionsBox.append(make('legend', '', '审核结论'));
       const decisions = request.draft ? [['comment', '仅评论']] : [['comment', '仅评论'], ['approve', '批准改动'], ['changes', '要求修改']];
       const selected = decisions.some(([decision]) => decision === this.drafts['review-decision'])
         ? this.drafts['review-decision'] : 'comment';
@@ -306,7 +1099,7 @@
         choice.addEventListener('change', () => { this.drafts['review-decision'] = choice.value; });
         const option = make('label', 'pr-review-choice');
         option.append(choice, make('span', '', caption));
-        options.append(option);
+        optionsBox.append(option);
       }
       form.addEventListener('submit', event => {
         event.preventDefault();
@@ -329,9 +1122,9 @@
       form.hidden = !this.drafts['review-open'];
       toggle.setAttribute('aria-expanded', String(!form.hidden));
       toggle.setAttribute('aria-controls', form.id);
-      form.append(review.group, options, submit);
-      panel.append(toggle, form);
-      this.detail.append(panel);
+      side.append(optionsBox, submit);
+      form.append(review.group, side);
+      return { toggle, form };
     }
 
     /** 差异讨论在原位置录入。草稿只在对应身份、PR 和差异版本下恢复。 */
@@ -339,7 +1132,7 @@
       const caption = location.line ? lineName(location.side, location.line) : '文件';
       const actionLabel = '评论 ' + location.path + ' · ' + caption;
       const add = button(location.line ? '+' : '评论文件', () => {
-        this.detail.querySelector('.pr-inline-form')?.remove();
+        this.detailPage.querySelector('.pr-inline-form')?.remove();
         this.drafts['inline-open'] = draftKey;
         showForm().focus();
       });
@@ -353,7 +1146,7 @@
             delete this.drafts[draftKey];
             delete this.drafts['inline-open'];
             this.update();
-            [...this.detail.querySelectorAll('button[aria-label]')].find(item => item.getAttribute('aria-label') === actionLabel)?.focus({ preventScroll: true });
+            [...this.detailPage.querySelectorAll('button[aria-label]')].find(item => item.getAttribute('aria-label') === actionLabel)?.focus({ preventScroll: true });
           }
         }), button('取消', () => {
           delete this.drafts['inline-open'];
@@ -367,156 +1160,13 @@
       return add;
     }
 
-    renderConversation(request, actor, view) {
-      this.detail.append(make('p', 'pr-description', request.body || '未填写说明。'));
-      const mutable = request.status === 'open', owner = actor === request.author || actor === 'integrator';
-      const actions = make('div', 'pr-actions');
-      if (mutable && owner) {
-        actions.append(button(request.draft ? '准备好审核' : '转为草稿', () => this.act('draft', { draft: !request.draft }, '更新草稿状态')),
-          button('关闭 PR', () => this.act('close', {}, '关闭 PR')));
-        const edit = make('details', 'pr-edit');
-        edit.append(make('summary', '', '编辑标题与说明'));
-        const editTitle = input('input', 'pr-edit-title', 160), editBody = input('textarea', 'pr-edit-body', 4000);
-        editTitle.value = this.drafts['edit-title'] ?? request.title; editBody.value = this.drafts['edit-body'] ?? request.body;
-        editTitle.addEventListener('input', () => { this.drafts['edit-title'] = editTitle.value; });
-        editBody.addEventListener('input', () => { this.drafts['edit-body'] = editBody.value; });
-        edit.append(label('PR 标题', editTitle), label('PR 说明', editBody), button('保存 PR 说明', () => {
-          const result = this.act('edit', { title: editTitle.value, body: editBody.value }, '更新 PR 说明');
-          if (result.ok) { delete this.drafts['edit-title']; delete this.drafts['edit-body']; this.update(); }
-        }));
-        this.detail.append(edit);
+    renderTimeline(container, request) {
+      const section = make('section', 'pr-timeline');
+      section.append(make('h4', '', '活动记录'));
+      for (const event of request.timeline) {
+        section.append(make('p', '', new Date(event.timestamp).toLocaleTimeString('zh-CN', { hour12: false }) + ' · ' + actorName(event.actor) + '：' + event.message));
       }
-      if (request.status === 'closed' && owner) actions.append(button('重新打开', () => this.act('reopen', {}, '重开 PR')));
-      if (request.status === 'merged') {
-        const strategy = { merge: '合并提交', squash: '压缩合并', rebase: '变基合并', external: '通过其他路径合入' }[request.merged.strategy];
-        this.detail.append(make('p', 'pr-success', '合并结果：' + strategy + ' · ' + request.merged.id + '。请回到各身份执行 fetch，再同步本地分支。'));
-        if (owner && !['main', 'dev'].includes(request.source) && Object.hasOwn(this.platform.sim.state.remote.branches, request.source)) {
-          actions.append(button('删除远程来源分支', () => this.act('delete-source', {}, '清理远程分支')));
-        }
-      }
-      if (actions.childElementCount) this.detail.append(actions);
-      this.renderDiscussion(request, view);
-      if (mutable) this.renderMerge(request, actor);
-      this.renderTimeline(request);
-    }
-
-    renderDiscussion(request, view) {
-      const section = make('section', 'pr-card');
-      section.append(make('h4', '', '审核与讨论'));
-      const mutable = request.status === 'open', latest = new Map();
-      request.reviews.filter(review => review.decision !== 'comment').forEach(review => latest.set(review.actor, review));
-      for (const review of latest.values()) {
-        const stale = review.dismissed || review.head !== request.head || review.mergeBase !== view.mergeBase;
-        const caption = review.decision === 'changes' ? '要求修改' : stale ? '批准已失效，需重新审核' : '已批准';
-        section.append(make('p', 'pr-review-state', actorName(review.actor) + ' · ' + caption + ' · ' + review.head + (review.body ? '：' + review.body : '')));
-      }
-      if (!latest.size) section.append(make('p', 'pr-muted', '尚无正式审核结论。'));
-      for (const review of request.reviews.filter(item => item.decision === 'comment')) {
-        section.append(make('p', 'pr-description pr-review-comment', actorName(review.actor) + ' · 仅评论 · ' + review.head + '：' + review.body));
-      }
-      for (const comment of request.comments.filter(item => item.thread)) section.append(this.renderThread(comment, request, view));
-      this.detail.append(section);
-      if (!mutable) return;
-      const comment = this.fieldDraft('comment-body', '添加评论');
-      section.append(comment.group, button('发表评论', () => {
-        const result = this.act('review', { body: comment.field.value, decision: 'comment' }, '发表评论');
-        if (result.ok) {
-          delete this.drafts['comment-body'];
-          this.update();
-        }
-      }));
-    }
-
-    renderThread(comment, request, view) {
-      const thread = make('div', 'pr-thread');
-      const line = comment.side ? ' · ' + lineName(comment.side, comment.line) : comment.line ? ' · 第 ' + comment.line + ' 行' : '';
-      const old = comment.head !== request.head || (comment.mergeBase && comment.mergeBase !== view.mergeBase);
-      thread.append(make('strong', '', '#' + comment.id + ' ' + actorName(comment.actor) + ' · ' + (comment.path || '整体讨论') + line +
-        (old ? ' · 旧版本 ' + comment.head : '') + (comment.resolved ? ' · 已解决' : ' · 待解决')), make('p', '', comment.body));
-      for (const reply of comment.replies || []) thread.append(make('p', '', actorName(reply.actor) + '：' + reply.body));
-      if (request.status === 'open') {
-        const reply = this.fieldDraft('reply-' + comment.id, '回复讨论');
-        thread.append(reply.group, button('回复 #' + comment.id, () => {
-          const result = this.act('reply', { comment: comment.id, body: reply.field.value }, '回复讨论');
-          if (result.ok) { delete this.drafts['reply-' + comment.id]; this.update(); }
-        }), button(comment.resolved ? '重新打开讨论' : '解决讨论', () => this.act('resolve', { comment: comment.id, resolved: !comment.resolved }, '更新讨论状态')));
-      }
-      return thread;
-    }
-
-    renderChecks(request, actor) {
-      const section = make('section', 'pr-card');
-      section.append(make('h4', '', '检查结果'));
-      const check = request.checks;
-      if (check) {
-        section.append(make('p', 'pr-muted', '检查 #' + check.token + ' · 版本 ' + check.head + ' + ' + check.base));
-        const rows = make('ul', 'pr-check-list');
-        for (const [caption, state, detail] of [['合并与冲突标记', check.structure, check.detail], ['模拟业务测试', check.business, check.report]]) {
-          const row = make('li', 'pr-check-state');
-          row.append(make('strong', '', caption), make('span', 'pr-check-badge ' + state, checkName(state)));
-          if (detail) row.append(make('p', '', detail));
-          rows.append(row);
-        }
-        section.append(rows);
-      } else {
-        section.append(make('p', 'pr-check-state', '当前版本尚无检查结果。'));
-      }
-      this.detail.append(section);
-      if (request.status !== 'open' || actor !== 'integrator') return;
-      const controls = make('section', 'pr-card');
-      controls.append(make('h4', '', '实验室 · 模拟 CI'), make('p', 'pr-muted', '在这里录入练习用的业务测试结果。'));
-      const run = button('运行模拟检查', () => this.act('checks', {}, '运行模拟检查')); run.id = 'pr-run-checks'; run.disabled = request.draft;
-      controls.append(run);
-      if (check?.business === 'pending') {
-        // 报告草稿绑定具体运行，其他身份重跑或版本更新后不能把旧记录带到新检查。
-        const reportKey = 'check-report-' + check.token;
-        const report = this.fieldDraft('check-report', '模拟测试记录（必填，例如检查场景及预期结果）', 2000, reportKey);
-        controls.append(report.group);
-        for (const [outcome, caption] of [['success', '模拟测试通过'], ['failure', '模拟测试失败']]) {
-          const complete = button(caption, () => {
-            const result = this.act('check-result', { token: check.token, outcome, report: report.field.value }, caption);
-            if (result.ok) { delete this.drafts[reportKey]; this.update(); }
-          });
-          complete.id = 'pr-check-' + outcome; controls.append(complete);
-        }
-      }
-      this.detail.append(controls);
-    }
-
-    renderMerge(request, actor) {
-      const section = make('section', 'pr-card');
-      section.append(make('h4', '', '合并状态'));
-      const managing = actor === 'integrator';
-      const status = this.platform.eligibility(request, actor, managing ? this.drafts.strategy : undefined);
-      const reasons = make('ul', 'pr-gates'); reasons.id = 'pr-gates';
-      for (const reason of status.reasons) reasons.append(make('li', '', reason));
-      section.append(make('p', 'pr-check-state', '有效批准 ' + status.approvals.length + ' / 1'), reasons);
-      const checks = request.checks;
-      const checkStatus = checks ? '模拟业务测试 · ' + checkName(checks.business) : '当前版本尚无检查结果';
-      section.append(make('p', 'pr-check-state', checkStatus), button('查看检查', () => this.selectTab('checks')));
-      if (!status.reasons.length) section.append(make('p', 'pr-success', '审核、讨论、同步和模拟检查均满足条件。'));
-      if (managing) {
-        const strategy = input('select', 'pr-merge-strategy');
-        options(strategy, [['merge', '创建合并提交（--no-ff）'], ['squash', '压缩为一个提交'], ['rebase', '变基合并（重写普通提交）']], this.drafts.strategy || 'merge');
-        strategy.addEventListener('change', () => { this.drafts.strategy = strategy.value; this.update(); });
-        const merge = button('合并 PR', () => this.act('merge', { strategy: strategy.value }, '合并 PR'), 'button primary');
-        merge.id = 'pr-merge'; merge.disabled = !status.canMerge;
-        section.append(label('合并方式', strategy), merge);
-      }
-      this.detail.append(section);
-      if (actor !== request.author) return;
-      const guide = make('details', 'pr-sync-guide'); guide.append(make('summary', '', '需要同步功能分支或处理冲突？'));
-      guide.append(make('p', 'pr-muted', '回到作者仓库，在功能分支同步目标。已发布的分支建议 merge；解决冲突后 add、commit 再 push。下列按钮只填命令。'));
-      for (const command of ['git fetch origin', 'git switch ' + root.GitCommandAssist.quote(request.source), 'git merge ' + root.GitCommandAssist.quote('origin/' + request.target), 'git push']) {
-        guide.append(button(command, () => { this.dialog.close(); this.onCommand(command, request.author); }));
-      }
-      section.append(guide);
-    }
-
-    renderTimeline(request) {
-      const section = make('section', 'pr-timeline'); section.append(make('h4', '', '活动记录与审核结论'));
-      for (const event of request.timeline) section.append(make('p', '', new Date(event.timestamp).toLocaleTimeString('zh-CN', { hour12: false }) + ' · ' + actorName(event.actor) + '：' + event.message));
-      this.detail.append(section);
+      container.append(section);
     }
   }
 

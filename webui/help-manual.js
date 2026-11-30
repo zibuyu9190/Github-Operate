@@ -58,14 +58,14 @@
   ];
 
   const MANUAL = [
-    ['查看状态与差异', [['git status', '查看三个区域和同步状态'], ['git log --oneline --graph --all', '可达历史；文本列出父提交'], ['git show HEAD', '查看提交说明与改动；也可指定分支或提交 ID'], ['git diff', '工作区与暂存区差异'], ['git diff --cached', '暂存区与 HEAD 差异']]],
-    ['暂存、提交与临时保存', [['git add hello.txt', '支持多个文件，含空格的路径加引号'], ['git add .', '暂存所有新增、修改和删除'], ['git restore --staged hello.txt', '取消该文件暂存，保留工作区修改'], ['git restore hello.txt', '恢复为暂存区内容，丢弃该文件未暂存修改'], ['git restore --staged .', '取消全部暂存，保留工作区修改'], ['git commit -m "学习 Git"', '提交暂存内容，中文说明可用'], ['git stash push -m "临时保存"', '保存已跟踪改动；未跟踪文件保留在工作区'], ['git stash push -u -m "临时保存"', '连未跟踪文件一起保存，HEAD 不变'], ['git stash list', '列出保存记录，stash@{0} 为最近一份'], ['git stash pop', '恢复最近一份，成功后移除，冲突时保留；普通修改需重新 add']]],
-    ['分支与切换', [['git branch', '列出本地分支'], ['git branch -a', '列出本地与远程跟踪分支'], ['git branch -vv', '查看上游以及领先/落后数量，依据最近同步'], ['git branch bugFix', '在当前提交创建分支'], ['git branch -d bugFix', '仅删除已合入目标的非当前分支'], ['git switch -c feature', '创建并切换分支'], ['git switch main', '切换已有本地分支'], ['git checkout -b feature', '创建并切换分支'], ['git checkout C0', '切换分支或提交；提交进入分离 HEAD']]],
+    ['查看状态与差异', [['git status', '查看三个区域和同步状态'], ['git status -s', '两列简写状态（等价 --short）'], ['git log --oneline --graph --all', '可达历史；文本列出父提交'], ['git log -n 5 --oneline', '仅看最近 N 条提交（也支持 -5）'], ['git show HEAD', '查看提交说明与改动；也可指定分支或提交 ID'], ['git diff', '工作区与暂存区差异'], ['git diff --staged', '暂存区与 HEAD 差异（等价 --cached）']]],
+    ['暂存、提交与临时保存', [['git add hello.txt', '支持多个文件，含空格的路径加引号'], ['git add .', '暂存所有新增、修改和删除（等价 add -A）'], ['git add -u', '仅暂存已跟踪文件的修改和删除，忽略未跟踪文件'], ['git restore --staged hello.txt', '取消该文件暂存，保留工作区修改'], ['git restore hello.txt', '恢复为暂存区内容，丢弃该文件未暂存修改'], ['git restore --source=HEAD~1 hello.txt', '把工作区文件恢复到指定历史版本（可配合 --staged）'], ['git commit -m "学习 Git"', '提交暂存内容，中文说明可用'], ['git stash push -m "临时保存"', '保存已跟踪改动；未跟踪文件保留在工作区'], ['git stash push -u -m "临时保存"', '连未跟踪文件一起保存，HEAD 不变'], ['git stash list', '列出保存记录，stash@{0} 为最近一份'], ['git stash pop', '恢复最近一份，成功后移除，冲突时保留；普通修改需重新 add']]],
+    ['分支与切换', [['git branch', '列出本地分支'], ['git branch -a', '列出本地与远程跟踪分支'], ['git branch -r', '仅列出本地远程跟踪分支（origin/*）'], ['git branch -vv', '查看上游以及领先/落后数量，依据最近同步'], ['git branch bugFix', '在当前提交创建分支'], ['git branch -d bugFix', '仅删除已合入目标的非当前分支'], ['git branch -D bugFix', '强制删除非当前本地分支（忽略未合入检查）'], ['git switch -c feature', '创建并切换分支；末尾可加起点如 origin/dev'], ['git switch main', '切换已有本地分支'], ['git checkout -b feature', '创建并切换分支；末尾可加起点引用'], ['git checkout C0', '切换分支或提交；提交进入分离 HEAD']]],
     ['提交引用', [['git checkout HEAD~1', '第一父链向前一代，支持 HEAD~n'], ['git checkout HEAD^', '默认第一个父提交；也可用 ^2'], ['git checkout 0000001', '模拟短 ID；也可直接用 C0'], ['git merge origin/main', '使用最近 fetch 的本地远程跟踪引用']]],
-    ['合并', [['git merge bugFix', '快进或创建双亲提交'], ['git merge --no-ff bugFix', '需要合并时强制创建合并提交'], ['git merge --continue', '解决冲突并 add 后完成合并提交，无需再单独 commit'], ['git merge --abort', '恢复操作前状态']]],
+    ['合并', [['git merge bugFix', '快进或创建双亲提交'], ['git merge --ff-only origin/dev', '仅允许快进同步，历史分叉则直接中止报错'], ['git merge --no-ff bugFix', '需要合并时强制创建合并提交（可加 -m "说明"）'], ['git merge --squash bugFix', '将目标分支改动压入暂存区，由你手动 commit'], ['git merge --continue', '解决冲突并 add 后完成合并提交，无需再单独 commit'], ['git merge --abort', '恢复操作前状态']]],
     ['变基', [['git rebase main', '将当前线性分支重放到目标之上'], ['git rebase --continue', '解决冲突并 add 后继续'], ['git rebase --abort', '恢复变基前状态']]],
     ['Reset 与 Revert', [['git reset --soft HEAD~1', '只移动分支/HEAD'], ['git reset --mixed HEAD~1', '同时重置暂存区；省略模式时默认 mixed'], ['git reset --mixed HEAD', '取消全部暂存，保留工作区修改和当前提交'], ['git reset --hard HEAD~1', '同时重置已跟踪文件，未跟踪文件通常保留'], ['git reset', '默认 mixed，目标默认 HEAD'], ['git revert HEAD', '用新提交抵消一个普通提交'], ['git revert --continue', '解决冲突并 add 后继续'], ['git revert --abort', '中止撤回']]],
-    ['虚拟远程协作', [['git remote -v', '查看虚拟 origin；不读取真实仓库地址'], ['git fetch origin', '只下载对象、更新 origin/*'], ['git pull', '本练习先 fetch，再 merge；无参数时需要已配置上游'], ['git pull --no-rebase origin main', '先 fetch，再用 merge 整合到当前分支'], ['git pull --rebase origin main', '先 fetch，再用 rebase 整合到当前分支'], ['git push', '推送到当前分支的上游'], ['git push origin main', '推送指定同名分支'], ['git push -u origin bugFix', '推送并设置上游']]]
+    ['虚拟远程协作', [['git remote -v', '查看虚拟 origin；不读取真实仓库地址'], ['git fetch origin', '只下载对象、更新 origin/*（默认保留已删除跟踪引用）'], ['git fetch --prune origin', '获取更新并清理远端已删除分支的跟踪引用（简写 -p）'], ['git pull', '本练习先 fetch，再 merge；无参数时需要已配置上游'], ['git pull --ff-only origin main', '先 fetch，再仅快进整合；分叉时中止并保留 fetch'], ['git pull --no-rebase origin main', '先 fetch，再用 merge 整合到当前分支'], ['git pull --rebase origin main', '先 fetch，再用 rebase 整合到当前分支'], ['git push', '推送到当前分支的上游'], ['git push -u origin bugFix', '推送并设置上游（完整写法 --set-upstream）'], ['git push --force-with-lease', '核对远程未变更后安全覆写个人分支（受分支保护约束）'], ['git push origin --delete bugFix', '删除共享远程分支及本地跟踪引用（简写 -d）']]]
   ];
 
   const DAILY_COMMANDS = [
@@ -103,8 +103,6 @@
     ['git config --global user.name "你的名字"', '设置后续真实提交的作者姓名，非登录账号。', 'git-config'],
     ['git config --global user.email "你的邮箱"', '设置提交邮箱；查看配置用 git config --list。', 'git-config'],
     ['git remote add origin <repository-url>', '给真实仓库添加远程；已有 origin 时用 remote set-url origin <repository-url>。', 'git-remote'],
-    ['git fetch --prune origin', '获取更新，并清理远端已删除分支对应的本地跟踪引用。', 'git-fetch'],
-    ['git push origin --delete <branch-name>', '删除远程分支，先确认团队不再使用。', 'git-push'],
     ['git push origin --tags', '推送本地标签；网页标签只保存在虚拟仓库。', 'git-push'],
     ['git log -p -- <file-path>', '查看某个文件的提交历史和补丁；-- 之后是路径。', 'git-log'],
     ['git diff <commit-a> <commit-b>', '比较两个提交的内容。网页 diff 仅支持工作区和暂存区的基础对比。', 'git-diff'],
@@ -118,16 +116,19 @@
   // 仅解释手册中已有的写法，不参与命令解析。先生成说明，再建立搜索索引，折叠内容也能被检索。
   const OPERATION_GUIDES = [
     [/^git merge --continue$/, '检查合并状态 → commit 完成合并', '先编辑、保存并 add 所有冲突解决结果；此命令会检查是否有未完成的合并，再调用 commit。成功后已产生合并提交，无需再 commit；它不包含 add 或 push。真实终端可能打开提交说明编辑器。', 'merge'],
+    [/^git merge --ff-only\b/, '校验祖先关系 → 仅快进移动指针', '如果当前提交是目标的祖先则直接快进，不新增提交；若两条历史已经分叉则立即报错中止，不会悄悄创建合并提交。适合本地 dev / main 同步同名远程分支。', 'merge'],
+    [/^git merge --squash\b/, '合并改动到暂存区 → 等待手动 commit', '把目标分支相对共同祖先的净改动一次性应用到暂存区与工作区，不移动 HEAD 也不记录第二父提交；确认无误后需手动执行 git commit -m "说明" 生成普通单亲提交。', 'merge'],
     [/^git merge (?:--no-ff )?[^-]/, '整合两条历史 → 需要时自动提交', '普通 merge 可以直接快进，此时不新增提交；分叉历史合并成功后默认创建合并提交，--no-ff 在需要合并时禁用快进。冲突会暂停，解决并 add 后才能 --continue；merge 不会先 fetch，也不会 push。', 'merge'],
+    [/^git pull --ff-only\b/, 'fetch → merge --ff-only', '先获取远程更新，再仅以快进方式同步当前分支；若本地与远程已经分叉会立即报错中止，保留已完成的 fetch，不创建意外合并节点。', 'pull'],
     [/^git pull --no-rebase\b/, 'fetch → merge', '先获取远程更新，再合入当前分支；在常见 origin 配置下，可分步理解为 git fetch origin，再 git merge origin/main（示例目标是 main）。快进不新增提交；分叉合并通常生成合并提交，冲突时暂停。合并失败不会撤销已完成的 fetch。', 'pull'],
     [/^git pull --rebase\b/, 'fetch → rebase', '先获取远程更新，再将当前分支需要重放的提交放到目标之上；目标是 main 时可分步理解为 git fetch origin，再 git rebase origin/main。可能产生新提交 ID；冲突时先编辑并 add，再 rebase --continue，后续提交仍可能再次暂停。', 'pull'],
-    [/^git pull$/, 'fetch → 按策略整合（本练习为 merge）', '无参数时使用当前分支的上游。本练习将普通 pull 配置为合并方式；真实 Git 的整合方式受参数、pull.rebase、pull.ff 等配置及版本影响，可能使用 merge、rebase，或仅允许快进。要明确选择，可写 --no-rebase 或 --rebase。', 'pull'],
-    [/^git switch -c\b/, '创建分支 → 切换到新分支', '可理解为 git branch <新分支>，再 git switch <新分支>。switch -c 把两步作为一次操作，切换失败时不会留下刚创建的分支。创建分支不会产生提交，也不会自动发布到远程。', 'switch'],
+    [/^git pull$/, 'fetch → 按策略整合（本练习为 merge）', '无参数时使用当前分支的上游。本练习将普通 pull 配置为合并方式；真实 Git 的整合方式受参数、pull.rebase、pull.ff 等配置及版本影响，可能使用 merge、rebase，或仅允许快进。要明确选择，可写 --ff-only、--no-rebase 或 --rebase。', 'pull'],
+    [/^git switch -c\b/, '创建分支 → 切换到新分支', '可理解为 git branch <新分支> [起点]，再 git switch <新分支>。switch -c 把两步作为一次操作，切换失败时不会留下刚创建的分支。创建分支不会产生提交，也不会自动发布到远程。', 'switch'],
     [/^git checkout -b\b/, '创建分支 → 切换到新分支', '在这里对应 switch -c；可理解为先 branch 创建，再 checkout 切换。仍须遵循未提交文件的切换保护；不会自动 commit 或 push。', 'checkout'],
     [/^git commit (?:-am\b|-a\s+-m\b)/, '暂存已跟踪文件的改动 → commit', '-a 自动暂存已跟踪文件的修改和删除，再与暂存区中已有内容一起提交；它不会自动加入未跟踪的新文件。已经 add 的新文件仍会随暂存区提交。此命令不包含 push，也不等于 add . 后 commit。', 'commit'],
     [/^git stash pop(?:\s|$)/, 'apply 恢复改动 → 成功后 drop 记录', '可理解为恢复指定 stash，恢复成功后再移除该记录；默认处理 stash@{0}。发生冲突时记录保留，先解决并 add，再自行核对是否 drop。不会自动 commit，也没有 stash --continue。', 'stash'],
     [/^git stash push(?:\s|$)/, '保存临时快照 → 清理已保存的改动', '把要保存的工作区和暂存区状态存入 stash，再将对应改动移出当前工作区和暂存区；默认处理已跟踪文件，-u 还包含未跟踪文件。没有改动时不会新增记录；HEAD 不前进，也不会 push。', 'stash'],
-    [/^git push\b.*\s-u(?:\s|$)/, 'push 发布提交 → 设置上游关系', '分支推送成功或已经是最新时，-u 建立本地分支与远程分支的跟踪关系；推送被拒绝时不会因此建立上游。它不包含 add、commit、fetch 或 pull；未提交的编辑不会被推送。', 'push'],
+    [/^git push\b.*\s-u(?:\s|$)/, 'push 发布提交 → 设置上游关系', '分支推送成功或已经是最新时，-u（或 --set-upstream）建立本地分支与远程分支的跟踪关系；推送被拒绝时不会因此建立上游。它不包含 add、commit、fetch 或 pull；未提交的编辑不会被推送。', 'push'],
     [/^git rebase --continue$/, '保存当前重放结果 → 继续后续提交', '先解决当前冲突并 add，再继续变基；通常会生成当前重放提交的新版本，然后继续处理剩余提交。后续仍可能冲突，并非所有情况一次 continue 就结束；它不包含 add 或 push。', 'rebase'],
     [/^git rebase [^-]/, '逐个重放改动 → 更新分支历史', '可把常见线性变基理解为在新基点上逐个重放需要保留的提交；实际重放会生成新的提交 ID。无需重放或可以快进时不必生成新提交；冲突会暂停。它不是普通 merge，也不会自行 fetch 或 push。', 'rebase'],
     [/^git cherry-pick --continue$/, '提交当前解决结果 → 继续剩余摘取', '先解决冲突并 add；继续时完成当前摘取提交，再处理同一批中剩余的提交。后续仍可能冲突；当前结果为空时需按提示处理，不能保证必定生成提交。', 'cherry-pick'],
@@ -137,7 +138,7 @@
     [/^git rm (?!-)/, '删除文件 → 暂存删除', '同时从工作区和暂存区删除指定跟踪文件；删除改动仍需 commit 保存。存在受保护的未提交内容时可能拒绝。rm --cached 仅取消跟踪、保留工作区文件，不能按同样的步骤理解。', 'rm'],
     [/^git mv\s/, '移动或改名文件 → 更新暂存区路径', '同步更新文件位置和暂存区中的路径变化，之后仍需 commit 保存；它不会自动提交或推送。', 'mv'],
     [/^git clone\s/, '创建本地仓库 → 获取历史 → 检出初始分支', '普通 clone 会配置 origin、获取对象和远程跟踪引用，并建立、检出初始本地分支；远程空仓库或使用 --bare、--no-checkout 等选项时不同。此条仍仅供真实终端参考，网页不会执行。', 'clone'],
-    [/^git fetch --prune\b/, 'fetch 获取更新 → 清理过期跟踪引用', '按远程的 refspec 清理已不存在的远程引用；常见配置下清理的是 origin/*，不会删除你自己的本地开发分支。此条仍仅供真实终端参考，网页不会执行。', 'fetch']
+    [/^git fetch --prune\b/, 'fetch 获取更新 → 清理过期跟踪引用', '下载远端最新提交并清理已不存在的远程分支对应的本地 origin/* 跟踪引用（简写 -p）；不会删除你自己的本地开发分支。', 'fetch']
   ];
 
   function mount({ dialog, content, onSelectCommand }) {

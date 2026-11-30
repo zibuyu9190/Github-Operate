@@ -1,11 +1,12 @@
 (function (root) {
   'use strict';
   const NS = 'http://www.w3.org/2000/svg';
-  const NODE_RADIUS = 18, LABEL_HEIGHT = 24, LABEL_GAP = 48;
-  const EDGE_CLEARANCE = 32;
+  const NODE_RADIUS = 18, LABEL_HEIGHT = 24, HEAD_LABEL_HEIGHT = 34;
+  const LABEL_STACK_GAP = 22, LABEL_COL_GAP = 12;
+  const BASE_STEP_X = 140, DEFAULT_PADDING_Y = 162;
   const DEFAULT_ZOOM = .95;
   const MIN_ZOOM = .6;
-  const labelWidth = text => Math.max(54, [...text].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 11 : 6.8), 18));
+  const labelWidth = text => Math.max(56, [...text].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 11 : 6.8), 18));
   // 本地分支预留星号宽度，切换 HEAD 只改变标识，不推动后续提交。
   const referenceWidth = ref => labelWidth(ref.text + (ref.key.startsWith('local:') && !ref.active ? '*' : ''));
   const element = (name, attrs = {}, text) => {
@@ -66,17 +67,23 @@
     return t >= -.001 && t <= 1.001 && s >= -.001 && s <= 1.001 ? -1 : 0;
   }
 
-  function roundedRoute(points) {
-    const commands = [['M', points[0].x, points[0].y]];
-    for (let i = 1; i < points.length - 1; i++) {
-      const before = points[i - 1], point = points[i], after = points[i + 1];
+  function roundedRoute(points, maxRadius = 18) {
+    const clean = [points[0]];
+    for (let i = 1; i < points.length; i++) {
+      const prev = clean[clean.length - 1];
+      if (Math.hypot(points[i].x - prev.x, points[i].y - prev.y) > .5) clean.push(points[i]);
+    }
+    if (clean.length <= 2) return routePath([['M', clean[0].x, clean[0].y], ['L', clean[clean.length - 1].x, clean[clean.length - 1].y]]);
+    const commands = [['M', clean[0].x, clean[0].y]];
+    for (let i = 1; i < clean.length - 1; i++) {
+      const before = clean[i - 1], point = clean[i], after = clean[i + 1];
       const incoming = Math.hypot(point.x - before.x, point.y - before.y), outgoing = Math.hypot(after.x - point.x, after.y - point.y);
       if (!incoming || !outgoing) continue;
-      const radius = Math.min(12, incoming / 2, outgoing / 2);
+      const radius = Math.min(maxRadius, incoming / 2, outgoing / 2);
       commands.push(['L', point.x + (before.x - point.x) * radius / incoming, point.y + (before.y - point.y) * radius / incoming]);
       commands.push(['Q', point.x, point.y, point.x + (after.x - point.x) * radius / outgoing, point.y + (after.y - point.y) * radius / outgoing]);
     }
-    const end = points[points.length - 1]; commands.push(['L', end.x, end.y]);
+    const end = clean[clean.length - 1]; commands.push(['L', end.x, end.y]);
     return routePath(commands);
   }
 
@@ -150,24 +157,131 @@
       return columns;
     }
 
-    /** 时间从左向右，分支沿纵向通道展开；每层为正向文字标签预留实际宽度。 */
+    /** 计算单节点在节点坐标系下的相对标签排布（水平锚定只依赖引用结构，不因切换 HEAD 改变坐标）。 */
+    planNodeLabels(commitId, group, col, minCol, maxCol, hasParents, hasChildren, isRemoteOnly) {
+      if (!group.length) return [];
+      const priority = ref => ref.key === 'head' ? 0 : ref.key.startsWith('local:') ? 1 : ref.key.startsWith('tag:') ? 2 : ref.key.startsWith('tracking:') ? 3 : 4;
+      // 仅按稳定优先级和原顺序排序，避免切换 HEAD 引起标签水平换位而推动节点。
+      const sorted = [...group].sort((a, b) => priority(a) - priority(b));
+      const span = maxCol - minCol;
+      const singleLane = span < .01;
+      const isTop = !singleLane && col <= minCol + .01;
+      const isBottom = !singleLane && col >= maxCol - .01;
+      const aboveRefs = [], belowRefs = [];
+      let maxStackAbove = 2, maxStackBelow = 2;
+      if (isTop) {
+        aboveRefs.push(...sorted);
+      } else if (isBottom) {
+        belowRefs.push(...sorted);
+      } else if (singleLane) {
+        sorted.forEach((ref, i) => (i % 2 === 0 ? aboveRefs : belowRefs).push(ref));
+      } else {
+        // 中间通道限制每侧最多 1 层，防止与上下通道标签或节点相撞。
+        maxStackAbove = 1; maxStackBelow = 1;
+        sorted.forEach((ref, i) => (i % 2 === 0 ? aboveRefs : belowRefs).push(ref));
+      }
+
+      const layoutSide = (sideRefs, above, maxStack) => {
+        if (!sideRefs.length) return [];
+        const cols = [];
+        for (let i = 0; i < sideRefs.length; i += maxStack) cols.push(sideRefs.slice(i, i + maxStack));
+        const colWidths = cols.map(colItems => Math.max(...colItems.map(referenceWidth)));
+        const totalW = colWidths.reduce((sum, w) => sum + w, 0) + (cols.length - 1) * LABEL_COL_GAP;
+        // 根节点多列/长标签向左延展，末端节点向右延展以避开左侧父连线区；短标签居中紧贴节点。
+        const maxSingleW = Math.max(...colWidths);
+        let startX = -totalW / 2;
+        if (!hasParents && hasChildren && (cols.length > 1 || maxSingleW > BASE_STEP_X - 16)) {
+          startX = -totalW + Math.min(colWidths[cols.length - 1] / 2, NODE_RADIUS);
+        } else if (hasParents && !hasChildren && (cols.length > 1 || maxSingleW > BASE_STEP_X - 16)) {
+          startX = -Math.min(colWidths[0] / 2, NODE_RADIUS);
+        }
+
+        const baseGap = (cols.length > 1 ? 64 : 62) + (above && isRemoteOnly && belowRefs.length > 0 ? 6 : 0);
+        const placed = [];
+        let cursorX = startX;
+        cols.forEach((colItems, colIdx) => {
+          const colW = colWidths[colIdx], centerX = cursorX + colW / 2;
+          let prevEdgeY = null;
+          colItems.forEach((ref, stackIdx) => {
+            const width = referenceWidth(ref);
+            const height = ref.active ? HEAD_LABEL_HEIGHT : LABEL_HEIGHT;
+            const slotHeight = ref.key.startsWith('local:') || ref.key === 'head' ? HEAD_LABEL_HEIGHT : LABEL_HEIGHT;
+            const dx = centerX - width / 2;
+            let dy;
+            if (stackIdx === 0) {
+              dy = above ? -baseGap - height : baseGap;
+              prevEdgeY = above ? dy : dy + height;
+            } else {
+              dy = above ? prevEdgeY - LABEL_STACK_GAP - height : prevEdgeY + LABEL_STACK_GAP;
+              prevEdgeY = above ? dy : dy + height;
+            }
+            placed.push({
+              ref, commitId, above, dx, dy, width, height,
+              slotHeight, colIdx, colCount: cols.length, stackIdx,
+              parentBox: stackIdx > 0 ? placed[placed.length - 1] : null
+            });
+          });
+          cursorX += colW + LABEL_COL_GAP;
+        });
+        return placed;
+      };
+
+      return [
+        ...layoutSide(aboveRefs, true, maxStackAbove),
+        ...layoutSide(belowRefs, false, maxStackBelow)
+      ];
+    }
+
+    /** 为相对标签构造防交叉短指针：第 0 层指节点，第 1 层短连到第 0 层外缘 5px 处。 */
+    buildLabelPointer(item) {
+      const { above, dx, dy, width, height, colIdx, colCount, stackIdx, parentBox } = item;
+      const clampAnchor = (boxX, boxW) => Math.max(16, Math.min(boxW - 16, -boxX));
+      if (stackIdx > 0 && parentBox) {
+        // 尽量对准节点正上/正下方（或上下两框水平重叠区的中点），保持垂直短连线。
+        const overlapLeft = Math.max(dx, parentBox.dx) + 12;
+        const overlapRight = Math.min(dx + width, parentBox.dx + parentBox.width) - 12;
+        const globalX = overlapLeft <= overlapRight
+          ? Math.max(overlapLeft, Math.min(overlapRight, 0))
+          : dx + width / 2;
+        const localX = globalX - dx;
+        const startY = above ? height : 0;
+        const targetY = above ? parentBox.dy - 5 - dy : parentBox.dy + parentBox.height + 5 - dy;
+        return routePath([['M', localX, startY], ['L', localX, targetY]]);
+      }
+      if (colCount === 1) {
+        const localX = clampAnchor(dx, width);
+        const startY = above ? height : 0;
+        const targetY = (above ? -(NODE_RADIUS + 4) : NODE_RADIUS + 4) - dy;
+        const targetX = -dx;
+        if (Math.abs(localX - targetX) < .5) return routePath([['M', localX, startY], ['L', localX, targetY]]);
+        const clearY = above ? height + 6 : -6;
+        const ctrlY = (clearY + targetY) / 2;
+        return routePath([['M', localX, startY], ['L', localX, clearY], ['C', localX, ctrlY, targetX, ctrlY, targetX, targetY]]);
+      }
+      // 多列第 0 层按列序从左到右映射到圆弧，先垂直离开 ±3px 膨胀盒再平滑汇向节点。
+      const ratio = 2 * colIdx / (colCount - 1) - 1;
+      const angle = ratio * 0.92; // 约 ±52°
+      const targetX = Math.sin(angle) * (NODE_RADIUS + 4) - dx;
+      const targetY = (above ? -Math.cos(angle) : Math.cos(angle)) * (NODE_RADIUS + 4) - dy;
+      const localX = clampAnchor(dx, width);
+      const startY = above ? height : 0;
+      const clearY = above ? height + 6 : -6;
+      const ctrlY = (clearY + targetY) / 2;
+      return routePath([['M', localX, startY], ['L', localX, clearY], ['C', localX, ctrlY, targetX, ctrlY, targetX, targetY]]);
+    }
+
+    /** 时间从左向右，分支沿紧凑纵向通道展开；标签紧贴外侧居中，消除横向畸形留白。 */
     layout(state) {
       const objects = { ...state.remote.commits, ...state.commits };
       const commits = Object.values(objects).sort((a, b) => a.order - b.order);
-      const depths = new Map(), rows = new Map(), positions = new Map(), exits = new Map();
+      const depths = new Map(), rows = new Map(), positions = new Map();
+      const childrenOf = new Map(commits.map(c => [c.id, []]));
+      for (const commit of commits) for (const parent of commit.parents) if (childrenOf.has(parent)) childrenOf.get(parent).push(commit.id);
+
       const refs = this.references(state);
-      const labelOffsets = new Map(), labelEnds = new Map(), byCommit = new Map();
+      const byCommit = new Map();
       for (const ref of refs) { if (!byCommit.has(ref.id)) byCommit.set(ref.id, []); byCommit.get(ref.id).push(ref); }
-      // 每两张标签分置通道上下方；多组标签沿时间轴排开，长名称也不挤占相邻分支。
-      for (const [id, group] of byCommit) {
-        let offset = 36;
-        for (let i = 0; i < group.length; i += 2) {
-          const pair = group.slice(i, i + 2);
-          for (const ref of pair) labelOffsets.set(ref.key, offset);
-          offset += Math.max(...pair.map(referenceWidth)) + 24;
-        }
-        labelEnds.set(id, offset);
-      }
+
       const depth = id => {
         if (!depths.has(id)) depths.set(id, objects[id].parents.length ? 1 + Math.max(...objects[id].parents.map(depth)) : 0);
         return depths.get(id);
@@ -175,84 +289,214 @@
       for (const commit of commits) { const d = depth(commit.id); if (!rows.has(d)) rows.set(d, []); rows.get(d).push(commit); }
       const layers = [...rows].sort((a, b) => a[0] - b[0]);
       const columns = this.columns(layers.map(([, row]) => row));
-      const minColumn = Math.min(...columns.values()), maxColumn = Math.max(...columns.values()), centerColumn = (minColumn + maxColumn) / 2;
-      const laneGap = 250, padding = 120;
-      const height = Math.max(270, (maxColumn - minColumn) * laneGap + padding * 2);
-      let x = 60, width = 540;
-      for (const [, row] of layers) {
-        row.forEach(commit => {
-          const y = height / 2 + (columns.get(commit.id) - centerColumn) * laneGap;
-          positions.set(commit.id, { x, y });
-        });
-        const clearance = Math.max(NODE_RADIUS + 26, ...row.map(commit => labelEnds.get(commit.id) || 0));
-        exits.set(depth(row[0].id), x + clearance);
-        width = Math.max(width, x + clearance + 30);
-        x += Math.max(112, clearance + NODE_RADIUS + 12 + EDGE_CLEARANCE);
+      const minColumn = Math.min(...columns.values()), maxColumn = Math.max(...columns.values());
+      const columnSpan = maxColumn - minColumn;
+      // 仅依拓扑通道跨度决定纵向间距，确保切换 HEAD、fetch、删除引用时 y 通道纹丝不动。
+      // 2 通道外侧排标签中间净空；3 通道仅 1 条中间通道单侧伸入；4+ 通道需容纳相邻中间通道相向标签。
+      const laneGap = columnSpan > 2.01 ? 224 : columnSpan > 1.01 ? 148 : 112;
+      const paddingY = DEFAULT_PADDING_Y;
+      const height = columnSpan < .01 ? paddingY * 2 : columnSpan * laneGap + paddingY * 2;
+      const nodeY = id => paddingY + (columns.get(id) - minColumn) * laneGap;
+
+      // 预排每个节点的相对标签，并基于 y 区间重叠检测计算最小无撞 x 坐标。
+      const plannedByCommit = new Map();
+      const remoteHintBelow = new Map();
+      for (const commit of commits) {
+        const isRemoteOnly = !Object.hasOwn(state.commits, commit.id);
+        const items = this.planNodeLabels(
+          commit.id, byCommit.get(commit.id) || [], columns.get(commit.id), minColumn, maxColumn,
+          commit.parents.length > 0, childrenOf.get(commit.id).length > 0, isRemoteOnly
+        );
+        plannedByCommit.set(commit.id, items);
+        const hasAbove = items.some(item => item.above), hasBelow = items.some(item => !item.above);
+        remoteHintBelow.set(commit.id, isRemoteOnly && hasAbove && !hasBelow);
       }
-      const labels = this.labelPositions(refs, positions, labelOffsets);
-      const edges = this.routeEdges(commits, positions, depths, exits, labels, height);
-      return { commits, objects, positions, width, height, edges, labels };
+
+      const placedBoxes = [];
+      const layerX = new Map();
+      for (let li = 0; li < layers.length; li++) {
+        const [d, row] = layers[li];
+        let x = li === 0 ? 60 : layerX.get(layers[li - 1][0]) + BASE_STEP_X;
+        const currentRelative = [];
+        for (const commit of row) {
+          const y = nodeY(commit.id);
+          currentRelative.push({ left: -NODE_RADIUS - 6, right: NODE_RADIUS + 6, top: y - NODE_RADIUS - 6, bottom: y + NODE_RADIUS + 6 });
+          for (const item of plannedByCommit.get(commit.id)) {
+            // 用稳定 slotHeight 做碰撞预估，避免切换 HEAD 改变高度引起 x 抖动。
+            const top = item.above ? y + item.dy + item.height - item.slotHeight : y + item.dy;
+            const bottom = top + item.slotHeight;
+            currentRelative.push({ left: item.dx, right: item.dx + item.width, top, bottom });
+            // 同一提交新增 dev 等引用后，标签指针可能伸入相邻层；一并预留走廊，避免穿过其他标签。
+            const pointer = this.buildLabelPointer(item).bounds;
+            currentRelative.push({
+              left: item.dx + pointer.left - 4, right: item.dx + pointer.right + 4,
+              top: y + item.dy + pointer.top - 4, bottom: y + item.dy + pointer.bottom + 4
+            });
+          }
+        }
+        // 检查所有已放置节点盒与标签盒，垂直重叠时保证水平间距 >= 18px。
+        for (const box of currentRelative) {
+          for (const prev of placedBoxes) {
+            if (box.bottom + 8 > prev.top && box.top - 8 < prev.bottom) {
+              x = Math.max(x, prev.right + 18 - box.left);
+            }
+          }
+        }
+        layerX.set(d, x);
+        for (const box of currentRelative) {
+          placedBoxes.push({ left: x + box.left, right: x + box.right, top: box.top, bottom: box.bottom });
+        }
+      }
+
+      // 统一向右平移确保最左端节点和标签留在画布内，同时右侧贴合内容收紧留白。
+      let minX = Infinity, maxX = -Infinity;
+      for (const box of placedBoxes) { minX = Math.min(minX, box.left); maxX = Math.max(maxX, box.right); }
+      const shiftX = minX < 24 ? 24 - minX : 0;
+      const width = Math.max(460, maxX + shiftX + 28);
+      for (const [d, row] of layers) {
+        const x = layerX.get(d) + shiftX;
+        for (const commit of row) positions.set(commit.id, { x, y: nodeY(commit.id) });
+      }
+
+      const labels = [];
+      for (const commit of commits) {
+        const point = positions.get(commit.id);
+        for (const item of plannedByCommit.get(commit.id)) {
+          const pointer = this.buildLabelPointer(item);
+          labels.push({
+            ref: item.ref, point, above: item.above,
+            x: point.x + item.dx, y: point.y + item.dy,
+            width: item.width, height: item.height, pointer
+          });
+        }
+      }
+
+      const edges = this.routeEdges(commits, positions, depths, labels, height, layers, layerX, shiftX);
+
+      // 计算紧贴所有真实可见元素的紧致 viewBox，消除多余空白，使图形按缩放比例充分占满窗口。
+      let vbLeft = Infinity, vbRight = -Infinity, vbTop = Infinity, vbBottom = -Infinity;
+      const expand = (l, r, t, b) => {
+        vbLeft = Math.min(vbLeft, l); vbRight = Math.max(vbRight, r);
+        vbTop = Math.min(vbTop, t); vbBottom = Math.max(vbBottom, b);
+      };
+      for (const commit of commits) {
+        const p = positions.get(commit.id);
+        expand(p.x - NODE_RADIUS - 2, p.x + NODE_RADIUS + 2, p.y - NODE_RADIUS - 2, p.y + NODE_RADIUS + 2);
+        if (!Object.hasOwn(state.commits, commit.id)) {
+          const hintY = remoteHintBelow.get(commit.id) ? p.y + 31 : p.y - 26;
+          expand(p.x - 28, p.x + 28, hintY - 10, hintY + 4);
+        }
+      }
+      for (const label of labels) {
+        expand(label.x - 2, label.x + label.width + 2, label.y - 2, label.y + label.height + 2);
+        const pb = label.pointer.bounds;
+        expand(label.x + pb.left - 4, label.x + pb.right + 4, label.y + pb.top - 4, label.y + pb.bottom + 4);
+      }
+      for (const edge of edges) {
+        if (!edge.bounds) continue;
+        expand(edge.bounds.left - 6, edge.bounds.right + 6, edge.bounds.top - 6, edge.bounds.bottom + 6);
+      }
+      const pad = 6;
+      const viewBox = {
+        x: vbLeft - pad,
+        y: vbTop - pad,
+        width: vbRight - vbLeft + pad * 2,
+        height: vbBottom - vbTop + pad * 2
+      };
+      return { commits, objects, positions, width, height, viewBox, edges, labels, remoteHintBelow };
     }
 
-    /** 绘制和避障共用标签尺寸，连 HEAD 说明的下沿也保留空间。 */
-    labelPositions(refs, positions, offsets) {
-      const counters = new Map();
-      return refs.map(ref => {
-        const point = positions.get(ref.id), index = counters.get(ref.id) || 0;
-        counters.set(ref.id, index + 1);
-        const labelW = referenceWidth(ref), above = index % 2 === 0, height = ref.active ? LABEL_HEIGHT + 20 : LABEL_HEIGHT;
-        const x = point.x + offsets.get(ref.key), y = above ? point.y - LABEL_GAP - height : point.y + LABEL_GAP;
-        // 指针几何同时交给绘制和连线避让，避免标签框没被穿过、指针却发生交叉。
-        const endX = point.x - x + 10, endY = point.y - y + (above ? -16 : 16);
-        const startY = above ? LABEL_HEIGHT - 5 : 5, bendY = point.y - y + (above ? -32 : 32);
-        const pointer = routePath([['M', 0, startY], ['L', -12, above ? height + 12 : -12], ['Q', -12, bendY, endX, endY]]);
-        return { ref, point, above, x, y, width: labelW, height, pointer };
-      });
-    }
-
-    /** 先铺相邻层提交链，再为跨层边选路径；长度、交叉及重叠共同参与评分，顺序与 HEAD 无关。 */
-    routeEdges(commits, positions, depths, exits, labels, height) {
+    /** 先铺相邻层提交链，再为跨层边选路径；同通道直连居中对齐，跨通道走出舒展 S 曲线。 */
+    routeEdges(commits, positions, depths, labels, height, layers, layerX, shiftX) {
       const edges = commits.flatMap(commit => commit.parents.map(parent => ({ commit: commit.id, parent, span: depths.get(commit.id) - depths.get(parent) })));
       const ports = (key, opposite) => {
         const groups = new Map(), offsets = new Map();
         for (const edge of edges) { if (!groups.has(edge[key])) groups.set(edge[key], []); groups.get(edge[key]).push(edge); }
         for (const group of groups.values()) {
           group.sort((a, b) => positions.get(a[opposite]).y - positions.get(b[opposite]).y || positions.get(a[opposite]).x - positions.get(b[opposite]).x);
-          group.forEach((edge, i) => offsets.set(edge, group.length === 1 ? 0 : (2 * i / (group.length - 1) - 1) * 9));
+          const selfPos = positions.get(group[0][key]);
+          if (group.length === 1) {
+            offsets.set(group[0], 0);
+          } else if (group.length === 2) {
+            const dy0 = positions.get(group[0][opposite]).y - selfPos.y;
+            const dy1 = positions.get(group[1][opposite]).y - selfPos.y;
+            // 同通道直连线保持居中 y=0，跨通道分叉/合入线在圆周外侧偏移 13px（端点间距 >= 13.5px）。
+            if (Math.abs(dy0) < 1 && dy1 > 1) { offsets.set(group[0], 0); offsets.set(group[1], 13); }
+            else if (Math.abs(dy1) < 1 && dy0 < -1) { offsets.set(group[0], -13); offsets.set(group[1], 0); }
+            else { offsets.set(group[0], -9); offsets.set(group[1], 9); }
+          } else if (group.length === 3) {
+            offsets.set(group[0], -13); offsets.set(group[1], 0); offsets.set(group[2], 13);
+          } else {
+            group.forEach((edge, i) => offsets.set(edge, (2 * i / (group.length - 1) - 1) * 14));
+          }
         }
         return offsets;
       };
       const starts = ports('commit', 'parent'), ends = ports('parent', 'commit');
-      const obstacles = labels.map(label => ({ x: label.x - 6, y: label.y - 6, width: label.width + 12, height: label.height + 12 }));
+      const obstacles = labels.map(label => ({ x: label.x - 5, y: label.y - 5, width: label.width + 10, height: label.height + 10 }));
       const nodeBoxes = [...positions].map(([id, point]) => ({ id, x: point.x - NODE_RADIUS - 6, y: point.y - NODE_RADIUS - 6, width: (NODE_RADIUS + 6) * 2, height: (NODE_RADIUS + 6) * 2 }));
       const routed = labels.map(label => ({
         bounds: { left: label.x + label.pointer.bounds.left, right: label.x + label.pointer.bounds.right, top: label.y + label.pointer.bounds.top, bottom: label.y + label.pointer.bounds.bottom },
         segments: label.pointer.segments.map(segment => segment.map(point => ({ x: point.x + label.x, y: point.y + label.y })))
       }));
+      const depthIndex = new Map(layers.map(([d], i) => [d, i]));
+
       for (const edge of [...edges].sort((a, b) => a.span - b.span)) {
         const point = positions.get(edge.commit), to = positions.get(edge.parent), startOffset = starts.get(edge), endOffset = ends.get(edge);
         const start = { x: point.x - Math.sqrt((NODE_RADIUS + 1) ** 2 - startOffset ** 2), y: point.y + startOffset };
         const end = { x: to.x + Math.sqrt((NODE_RADIUS + 6) ** 2 - endOffset ** 2), y: to.y + endOffset };
-        const exit = exits.get(depths.get(edge.parent));
-        const candidates = [0.5, .18, .82].map(ratio => {
-          const bend = exit + (start.x - exit) * ratio;
-          return routePath([['M', start.x, start.y], ['C', bend, start.y, bend, end.y, exit, end.y], ['L', end.x, end.y]]);
-        });
         const blockers = [...obstacles, ...nodeBoxes.filter(box => box.id !== edge.commit && box.id !== edge.parent)];
-        if (edge.span > 1) {
-          const incoming = (exits.get(depths.get(edge.commit) - 1) + start.x) / 2;
-          const lanes = new Set([start.y, end.y, (start.y + end.y) / 2, 12, height - 12]);
-          // 就近尝试障碍物两侧，不再把所有跨层边赶到画布同一侧。
-          for (const box of blockers) for (const lane of [box.y - 14, box.y + box.height + 14]) if (lane >= 12 && lane <= height - 12) lanes.add(lane);
-          for (const lane of lanes) candidates.push(roundedRoute([start, { x: incoming, y: start.y }, { x: incoming, y: lane }, { x: exit, y: lane }, { x: exit, y: end.y }, end]));
+
+        const candidates = [];
+        if (Math.abs(start.y - end.y) < .5) {
+          candidates.push({ route: routePath([['M', start.x, start.y], ['L', end.x, end.y]]), bonus: -25 });
         }
+        // 平滑对称 S 曲线与不同拐点比例的贝塞尔曲线，让分支起落自然舒展。
+        const dx = start.x - end.x;
+        for (const pull of [.5, .38, .62]) {
+          candidates.push({
+            route: routePath([['M', start.x, start.y], ['C', start.x - dx * pull, start.y, end.x + dx * pull, end.y, end.x, end.y]]),
+            bonus: pull === .5 ? -18 : -10
+          });
+        }
+        for (const ratio of [.25, .75, .15, .85]) {
+          const bend = end.x + dx * ratio;
+          candidates.push({
+            route: routePath([['M', start.x, start.y], ['C', bend, start.y, bend, end.y, end.x, end.y]]),
+            bonus: -6
+          });
+        }
+
+        // 存在障碍或跨多层时，增加柔和圆角轨道候选以确保零穿框、零交叉。
+        const childIdx = depthIndex.get(depths.get(edge.commit));
+        const parentIdx = depthIndex.get(depths.get(edge.parent));
+        const prevX = childIdx > 0 ? layerX.get(layers[childIdx - 1][0]) + shiftX : end.x;
+        const nextX = parentIdx + 1 < layers.length ? layerX.get(layers[parentIdx + 1][0]) + shiftX : start.x;
+        const incoming = Math.max(end.x + 12, Math.min(start.x - 12, (prevX + point.x) / 2));
+        const exit = Math.min(start.x - 12, Math.max(end.x + 12, (to.x + nextX) / 2));
+
+        const lanes = new Set([start.y, end.y, (start.y + end.y) / 2, 14, height - 14]);
+        for (const box of blockers) {
+          for (const lane of [box.y - 14, box.y + box.height + 14]) if (lane >= 14 && lane <= height - 14) lanes.add(lane);
+        }
+        const xCorridors = edge.span > 1 ? [[incoming, exit], [start.x - 18, end.x + 18]] : [[(start.x + end.x) / 2, (start.x + end.x) / 2], [start.x - 16, end.x + 16]];
+        for (const [inX, exX] of xCorridors) {
+          if (inX < exX) continue;
+          for (const lane of lanes) {
+            candidates.push({
+              route: roundedRoute([start, { x: inX, y: start.y }, { x: inX, y: lane }, { x: exX, y: lane }, { x: exX, y: end.y }, end], 18),
+              bonus: 0
+            });
+          }
+        }
+
         let best, bestScore = Infinity, bestCrossings = Infinity;
-        for (const candidate of candidates) {
+        for (const { route: candidate, bonus } of candidates) {
           const { left, right, top, bottom } = candidate.bounds;
           // 路径包围盒不相交时无需逐段比较；接触边界的候选仍按原规则计分。
           if (blockers.some(box => right >= box.x && left <= box.x + box.width && bottom >= box.y && top <= box.y + box.height &&
             candidate.segments.some(segment => throughBox(segment, box)))) continue;
-          let score = candidate.segments.reduce((sum, [a, b]) => sum + Math.hypot(b.x - a.x, b.y - a.y), 0), crossings = 0;
+          let score = candidate.segments.reduce((sum, [a, b]) => sum + Math.hypot(b.x - a.x, b.y - a.y), 0) + bonus, crossings = 0;
           for (const previous of routed) {
             if (right < previous.bounds.left || left > previous.bounds.right || bottom < previous.bounds.top || top > previous.bounds.bottom) continue;
             let crossing = false, overlap = 0;
@@ -265,20 +509,20 @@
           if (crossings < bestCrossings || crossings === bestCrossings && score < bestScore) { best = candidate; bestScore = score; bestCrossings = crossings; }
         }
         // 相邻层边已由层间留白保证可通行；保底仍保留正确父子关系。
-        const selected = best || candidates[0]; edge.path = selected.path; routed.push(selected);
+        const selected = best || candidates[0].route; edge.path = selected.path; edge.bounds = selected.bounds; routed.push(selected);
       }
       return edges;
     }
 
     draw(state, options = {}) {
       this.state = state;
-      const svg = this.svg, layout = this.layout(state), positions = layout.positions;
-      svg.replaceChildren(); svg.setAttribute('viewBox', '0 0 ' + layout.width + ' ' + layout.height);
+      const svg = this.svg, layout = this.layout(state), positions = layout.positions, vb = layout.viewBox;
+      svg.replaceChildren(); svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.width} ${vb.height}`);
       const title = element('title', {}, 'Git 提交图。旧提交在左，新提交在右；箭头向左指向父提交，亮绿色标签表示当前分支。'); svg.append(title);
       const defs = element('defs');
-      for (const [id, color] of [['parent-arrow', '#334155'], ['label-arrow', '#64748b']]) {
-        const marker = element('marker', { id, markerWidth: 8, markerHeight: 8, refX: 7, refY: 4, orient: 'auto', markerUnits: 'userSpaceOnUse' });
-        marker.append(element('path', { d: 'M0,0 L8,4 L0,8 Z', fill: color })); defs.append(marker);
+      for (const [id, color, size] of [['parent-arrow', '#334155', 8], ['label-arrow', '#94a3b8', 6]]) {
+        const marker = element('marker', { id, markerWidth: size, markerHeight: size, refX: size - 1, refY: size / 2, orient: 'auto', markerUnits: 'userSpaceOnUse' });
+        marker.append(element('path', { d: `M0,0 L${size},${size / 2} L0,${size} Z`, fill: color })); defs.append(marker);
       }
       svg.append(defs);
       const head = state.head.branch ? state.branches[state.head.branch] : state.head.id;
@@ -298,7 +542,7 @@
         group.append(element('title', {}, commit.id + ' · ' + commit.message + (orphan ? '（失去引用的历史）' : '')));
         group.append(element('circle', { r: NODE_RADIUS, fill: active ? '#34d399' : orphan ? '#cbd5e1' : !local ? '#c4b5fd' : '#38bdf8' }));
         group.append(element('text', { 'text-anchor': 'middle', dy: 4 }, commit.id));
-        group.append(element('text', { class: 'node-hash', y: -28, 'text-anchor': 'middle' }, !local ? '仅在远程' : ''));
+        group.append(element('text', { class: 'node-hash', y: layout.remoteHintBelow.get(commit.id) ? 31 : -26, 'text-anchor': 'middle' }, !local ? '仅在远程' : ''));
         const select = () => {
           svg.querySelectorAll('.node-selected').forEach(node => node.classList.remove('node-selected'));
           group.classList.add('node-selected'); this.onSelect(commit, !local);
@@ -308,16 +552,16 @@
         svg.append(group);
       }
       const tagPositions = new Map();
-      for (const { ref, x, y, width, pointer } of layout.labels) {
+      for (const { ref, x, y, width, height, pointer } of layout.labels) {
         const previous = this.previousTags?.get(ref.key);
         // 引用目标和 HEAD 身份也算变化，不能只比较坐标：同位置切分支仍需提示。
         const changed = options.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches &&
           (!previous || previous.id !== ref.id || previous.active !== ref.active || previous.x !== x || previous.y !== y);
         const group = element('g', { class: 'branch-tag' + (changed ? ' changed-ref' : ''), 'data-ref': ref.key, transform: `translate(${x} ${y})` });
         group.append(element('path', { class: 'branch-pointer', d: pointer.path, 'marker-end': 'url(#label-arrow)' }));
-        group.append(element('rect', { width, height: LABEL_HEIGHT, rx: 6, fill: ref.active ? '#34d399' : ref.color, 'stroke-dasharray': ref.small ? '4 2' : 'none' }));
-        group.append(element('text', { x: width / 2, y: 16, 'text-anchor': 'middle' }, ref.text));
-        if (ref.active) group.append(element('text', { class: 'head-caption', x: width / 2, y: 37, 'text-anchor': 'middle' }, state.head.branch ? 'HEAD' : '分离状态'));
+        group.append(element('rect', { width, height, rx: 7, fill: ref.active ? '#34d399' : ref.color, 'stroke-dasharray': ref.small ? '4 2' : 'none' }));
+        group.append(element('text', { x: width / 2, y: ref.active ? 14 : 16, 'text-anchor': 'middle' }, ref.text));
+        if (ref.active) group.append(element('text', { class: 'head-caption', x: width / 2, y: 27, 'text-anchor': 'middle' }, state.head.branch ? 'HEAD' : '分离状态'));
         svg.append(group); tagPositions.set(ref.key, { x, y, id: ref.id, active: ref.active });
         if (changed) {
           // 慢速回放用线性淡入配合持续高亮，避免 ease-out 在开头就显得已经结束。

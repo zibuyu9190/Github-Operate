@@ -1,16 +1,78 @@
-.terminal-history { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 8px; }
-.terminal-history button { min-height: 30px; padding: 4px 10px; border: 1px solid #475569; border-radius: 6px; background: #172338; color: #e2e8f0; font: inherit; font-size: 12px; cursor: pointer; }
-.terminal-history button:hover:not(:disabled) { border-color: #34d399; color: #a7f3d0; }
-.terminal-history button:disabled { color: #94a3b8; opacity: .6; cursor: default; }
-.terminal-history button:focus-visible { outline: 2px solid #34d399; outline-offset: 2px; }
-.terminal-history .terminal-history-feedback { margin: 0; color: #a7f3d0; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.command-undo {
+  flex: 1 1 100%;
+  display: flex; flex-direction: column; gap: 4px;
+  margin-top: 1px; padding-top: 8px;
+  border-top: 1px solid rgba(51, 65, 85, 0.55);
+  min-width: 0;
+}
+.command-undo-actions {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 6px 8px;
+}
+.terminal-history {
+  display: inline-flex; justify-content: flex-start; align-items: center;
+  flex-wrap: wrap; gap: 0; min-width: 0; max-width: 100%;
+}
+
+.terminal-history button, .command-undo #undo-command {
+  position: relative; flex: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 28px; padding: 0 9px;
+  border: 1px solid #2c3d59; background: #19253a; color: #cbd5e1;
+  font: inherit; font-size: 11.5px; font-weight: 500;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.terminal-history button::before, .command-undo #undo-command::before {
+  content: ""; width: 12px; height: 12px; flex: none;
+  background-color: currentColor; opacity: 0.82;
+  -webkit-mask: no-repeat center / contain;
+  mask: no-repeat center / contain;
+}
+#terminal-history-copy { border-radius: 7px 0 0 7px; }
+#terminal-history-copy::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5.5' y='5.5' width='8' height='8' rx='1.5'/%3E%3Cpath d='M3.5 10.5H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5.5' y='5.5' width='8' height='8' rx='1.5'/%3E%3Cpath d='M3.5 10.5H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5'/%3E%3C/svg%3E");
+}
+#terminal-history-copy-all { border-radius: 0 7px 7px 0; margin-left: -1px; }
+#terminal-history-copy-all::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2 14 5.2 8 8.4 2 5.2 8 2Z'/%3E%3Cpath d='M2 8.2 8 11.4 14 8.2'/%3E%3Cpath d='M2 11.2 8 14.4 14 11.2'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2 14 5.2 8 8.4 2 5.2 8 2Z'/%3E%3Cpath d='M2 8.2 8 11.4 14 8.2'/%3E%3Cpath d='M2 11.2 8 14.4 14 11.2'/%3E%3C/svg%3E");
+}
+.terminal-history button:hover:not(:disabled) {
+  z-index: 1; background: #1f324d; border-color: rgba(52, 211, 153, 0.55); color: #ecfdf5;
+}
+.terminal-history button:active:not(:disabled) { background: #172740; }
+
+.command-undo #undo-command {
+  margin-left: auto; border-radius: 7px;
+  background: rgba(30, 41, 59, 0.65); border-color: #334460;
+}
+.command-undo #undo-command::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 6.5 2 4l2.5-2.5'/%3E%3Cpath d='M2.5 4H9a4.5 4.5 0 1 1 0 9H5.5'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 6.5 2 4l2.5-2.5'/%3E%3Cpath d='M2.5 4H9a4.5 4.5 0 1 1 0 9H5.5'/%3E%3C/svg%3E");
+}
+.command-undo #undo-command:hover:not(:disabled) {
+  background: rgba(245, 158, 11, 0.14); border-color: rgba(251, 191, 36, 0.58); color: #fde68a;
+}
+.command-undo #undo-command:active:not(:disabled) { background: rgba(245, 158, 11, 0.22); }
+
+.terminal-history button:disabled, .command-undo #undo-command:disabled {
+  color: #64748b; background: #111a2b; border-color: #212e45;
+  opacity: 0.52; box-shadow: none; cursor: default;
+}
+.terminal-history button:focus-visible { z-index: 2; outline: 2px solid #34d399; outline-offset: 2px; }
+.command-undo #undo-command:focus-visible { outline: 2px solid #fbbf24; outline-offset: 2px; }
+
+.terminal-history .terminal-history-feedback {
+  order: 1; flex: 1 0 100%; margin: 5px 0 0;
+  color: #6ee7b7; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere;
+}
 .terminal-history-feedback:empty { display: none; }
 
-.command-undo { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 10px; }
-.command-undo button { flex: none; min-height: 32px; padding: 4px 10px; border: 1px solid #475569; border-radius: 6px; background: #172338; color: #e2e8f0; font: inherit; font-size: 12px; cursor: pointer; }
-.command-undo button:hover:not(:disabled) { border-color: #34d399; color: #a7f3d0; }
-.command-undo button:disabled { color: #94a3b8; opacity: .6; cursor: default; }
-.command-undo button:focus-visible { outline: 2px solid #34d399; outline-offset: 2px; }
-.command-undo p { min-width: 0; margin: 0; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
-.command-undo #command-undo-info { flex: 1 1 150px; color: #e2e8f0; }
-.command-undo .command-undo-hint { flex-basis: 100%; color: #94a3b8; }
+@media (max-width: 340px) {
+  .terminal-modes button { gap: 4px; padding: 4px; font-size: 11px; }
+  .terminal-history button, .command-undo #undo-command { padding: 0 7px; font-size: 11px; }
+}

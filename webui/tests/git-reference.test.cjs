@@ -521,3 +521,97 @@ test('真实 Git 对照：本地标签位置、选定 stash 的 apply、pop、dr
   assert.equal(f.sim.state.stashes.length, 0); assert.equal(f.git(['stash', 'list']).stdout, '');
   f.command('stash', 'push'); f.command('stash', 'clear'); f.assertState(); assert.equal(f.git(['stash', 'list']).stdout, '');
 });
+
+test('真实 Git 对照：merge --ff-only、--squash、-m 与 pull --ff-only', t => {
+  const f = fixture(t);
+  f.command('switch', '-c', 'feature');
+  f.edit('feature.txt', '功能一\n'); f.commit('功能一');
+  f.edit('extra.txt', '功能二\n'); f.commit('功能二');
+  f.command('switch', 'main');
+  f.command('merge', '--ff-only', 'feature'); f.assertState();
+  f.command('merge', '--ff-only', 'feature'); f.assertState();
+
+  // 分叉后 merge --ff-only 失败、--squash 压缩到暂存区生成单亲提交、--no-ff -m 自定义说明
+  const f2 = fixture(t);
+  f2.command('switch', '-c', 'side');
+  f2.edit('side.txt', '分支内容\n'); f2.commit('分支一');
+  f2.edit('side2.txt', '分支内容二\n'); f2.commit('分支二');
+  f2.command('switch', 'main');
+  f2.edit('main.txt', '主线内容\n'); f2.commit('主线一');
+  assert.equal(f2.command('merge', '--ff-only', 'side').ok, false); f2.assertState();
+  f2.command('merge', '--squash', 'side'); f2.assertState();
+  f2.command('commit', '-m', '压缩合入 side'); f2.assertState();
+  f2.command('switch', '-c', 'order', 'HEAD~1');
+  f2.edit('order.txt', '订单\n'); f2.commit('订单提交');
+  f2.command('switch', 'main');
+  f2.command('merge', '--no-ff', '-m', '自定义合并说明', 'order'); f2.assertState();
+  assert.equal(f2.sim.state.commits[f2.sim.headId()].message, f2.git(['log', '-1', '--format=%s']).stdout.trim());
+
+  // 离线裸仓库对照 pull --ff-only（快进成功 vs 分叉失败保留 fetch）
+  const f3 = fixture(t), remote = path.resolve(f3.directory, '../remote.git'), peer = path.resolve(f3.directory, '../collaborator');
+  f3.git(['init', '--bare', '-b', 'main', remote]); f3.git(['remote', 'add', 'origin', remote]); f3.command('push', '-u', 'origin', 'main');
+  f3.git(['clone', remote, peer]);
+  fs.writeFileSync(path.join(peer, 'team.txt'), '团队协作记录\n协作者更新 ' + f3.sim.state.nextId + '\n', 'utf8');
+  f3.git(['add', '.'], false, peer); f3.git(['commit', '-m', '协作者：在 team.txt 追加“协作者更新 ' + f3.sim.state.nextId + '”'], false, peer); f3.git(['push', 'origin', 'main'], false, peer);
+  f3.sim.simulateRemote('main');
+  f3.command('pull', '--ff-only', 'origin', 'main'); f3.assertState();
+  fs.writeFileSync(path.join(peer, 'team.txt'), fs.readFileSync(path.join(peer, 'team.txt'), 'utf8') + '协作者更新 ' + f3.sim.state.nextId + '\n', 'utf8');
+  f3.git(['add', '.'], false, peer); f3.git(['commit', '-m', '协作者：在 team.txt 追加“协作者更新 ' + f3.sim.state.nextId + '”'], false, peer); f3.git(['push', 'origin', 'main'], false, peer);
+  f3.sim.simulateRemote('main');
+  f3.edit('local.txt', '本地分叉\n'); f3.commit('本地分叉');
+  assert.equal(f3.command('pull', '--ff-only', 'origin', 'main').ok, false); f3.assertState();
+});
+
+test('真实 Git 对照：push --force-with-lease、push --delete 与 fetch --prune', t => {
+  const f = collaboratorFixture(t);
+  f.command('switch', '-c', 'feature-lease');
+  f.edit('lease.txt', '第一版\n'); f.commit('第一版');
+  f.command('push', '--set-upstream', 'origin', 'feature-lease');
+  f.execute('fetch', 'origin');
+  f.edit('lease.txt', '修订版\n'); f.command('add', 'lease.txt'); f.command('commit', '--amend', '-m', '修订版');
+  assert.equal(f.command('push').ok, false);
+  f.command('push', '--force-with-lease'); f.assertState();
+
+  // 协作者拉取并推进 feature-lease，本地未 fetch 直接 --force-with-lease 应被拒绝
+  f.execute('fetch', 'origin'); f.execute('switch', 'feature-lease');
+  f.edit('peer-only.txt', '协作者补充\n'); f.execute('add', '.'); f.execute('commit', '-m', '协作者补充'); f.execute('push');
+  f.edit('lease.txt', '再次修订\n'); f.command('add', 'lease.txt'); f.command('commit', '--amend', '-m', '再次修订');
+  assert.equal(f.command('push', '--force-with-lease').ok, false); f.assertState();
+
+  // 删除远程分支：本地跟踪立刻移除，协作者普通 fetch 保留、fetch --prune 清理
+  f.command('push', 'origin', '--delete', 'feature-lease');
+  f.execute('fetch', 'origin');
+  assert.ok(f.peer.tracking['feature-lease']);
+  assert.ok(f.git(['branch', '-r'], false, path.resolve(f.directory, '../collaborator')).stdout.includes('origin/feature-lease'));
+  f.execute('fetch', '--prune', 'origin');
+  assert.equal(Object.hasOwn(f.peer.tracking, 'feature-lease'), false);
+  assert.equal(f.git(['branch', '-r'], false, path.resolve(f.directory, '../collaborator')).stdout.includes('origin/feature-lease'), false);
+});
+
+test('真实 Git 对照：status -s、add -u/-A、branch -D、switch -c 起点与 restore --source', t => {
+  const f = fixture(t);
+  f.edit('hello.txt', '已跟踪修改\n'); f.edit('untracked.txt', '未跟踪\n');
+  f.command('rm', '--cached', 'README.md');
+  f.command('add', '-u'); f.assertState();
+  const actualShort = f.git(['status', '-s', '--untracked-files=all', '--no-renames']).stdout.trim().split('\n').sort();
+  const simShort = f.command('status', '-s').output.split('\n').sort();
+  assert.deepEqual(simShort, actualShort);
+  assert.equal(f.command('diff', '--staged').output, f.command('diff', '--cached').output);
+  f.command('add', '-A'); f.assertState();
+  f.command('commit', '-m', '提交全部'); f.assertState();
+  assert.equal(f.command('log', '-n', '2', '--oneline').output.split('\n').length, f.git(['log', '-n', '2', '--oneline']).stdout.trim().split('\n').length);
+
+  // restore --source 工作区与暂存区对照
+  f.edit('keep.txt', '保留未跟踪\n');
+  f.command('restore', '--source=HEAD~1', 'hello.txt'); f.assertState();
+  f.command('restore', '-s', 'HEAD~1', '--staged', 'hello.txt'); f.assertState();
+  f.command('restore', '--source=HEAD~1', '.'); f.assertState();
+  f.command('restore', '--staged', '.'); f.command('restore', '.'); f.remove('keep.txt');
+
+  // switch -c / checkout -b 指定起点与 branch -D 强删未合入分支
+  f.command('switch', '-c', 'from-parent', 'HEAD~1'); f.assertState();
+  f.edit('unmerged.txt', '未合入\n'); f.commit('未合入提交');
+  f.command('checkout', '-b', 'from-main', 'main'); f.assertState();
+  assert.equal(f.command('branch', '-d', 'from-parent').ok, false);
+  f.command('branch', '-D', 'from-parent'); f.assertState();
+});

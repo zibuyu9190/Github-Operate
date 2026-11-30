@@ -10,6 +10,7 @@
   };
   // hard reset 会丢弃所有已跟踪文件的未提交改动，不能仅描述成撤销冲突文件。
   const STASH_CONFLICT_HINT = '编辑冲突文件并 git add <文件> 标记解决，全部解决后即可正常提交。\n放弃本次恢复可使用 git reset --hard HEAD：暂存区和已跟踪文件恢复到 HEAD，丢弃这些文件的未提交改动；原 stash 记录仍保留。';
+  const SQUASH_CONFLICT_HINT = '编辑冲突文件并 git add <文件> 标记解决，全部解决后执行 git commit -m "说明" 完成压缩提交。\n放弃本次压缩合并可使用 git reset --hard HEAD：暂存区和已跟踪文件恢复到 HEAD。';
   const value = (map, key) => own(map, key) ? map[key] : undefined;
   const keys = (...maps) => [...new Set(maps.flatMap(map => Object.keys(map)))].sort();
   const same = (a, b) => keys(a, b).every(path => value(a, path) === value(b, path));
@@ -212,7 +213,7 @@
       const before = sim.snapshot();
       try {
         const command = Commands.parse(input);
-        if (command.name === 'commit' && command.message !== null && command.message.length > 200) throw new Error('请填写提交说明，最多 200 个字符。');
+        if (['commit', 'merge'].includes(command.name) && command.message && command.message.length > 200) throw new Error('请填写提交说明，最多 200 个字符。');
         const repository = this.commandRepository(sim), result = repository.execute(input);
         if (!result.ok && !result.fetchCompleted) return { ...result, before, after: before };
         const readOnly = ['status', 'log', 'show', 'diff', 'remote', 'reflog'].includes(command.name) || (['branch', 'tag', 'stash'].includes(command.name) && command.action === 'list');
@@ -252,9 +253,12 @@
         const command = Commands.parse(input);
         const pending = this.state.pending;
         const readOnly = ['status', 'log', 'diff', 'show', 'remote', 'reflog'].includes(command.name) || (['branch', 'tag'].includes(command.name) && command.action === 'list') || (command.name === 'stash' && command.action === 'list');
-        const discardStashConflict = pending?.type === 'stash' && command.name === 'reset' && command.mode === 'hard';
-        if (pending?.type === 'stash' && !readOnly && command.name !== 'add' && !discardStashConflict) throw new Error('stash 恢复冲突尚未解决。' + STASH_CONFLICT_HINT);
-        if (pending && pending.type !== 'stash' && !readOnly && command.name !== 'add' && !(command.name === pending.type && ['continue', 'abort', 'skip'].includes(command.action)) && !(command.name === 'commit' && pending.type === 'merge' && !command.amend)) {
+        const isUnstagedConflict = ['stash', 'squash'].includes(pending?.type);
+        const discardPendingConflict = isUnstagedConflict && command.name === 'reset' && command.mode === 'hard';
+        if (isUnstagedConflict && !readOnly && command.name !== 'add' && !discardPendingConflict) {
+          throw new Error(pending.type === 'stash' ? 'stash 恢复冲突尚未解决。' + STASH_CONFLICT_HINT : 'merge --squash 冲突尚未解决。' + SQUASH_CONFLICT_HINT);
+        }
+        if (pending && !isUnstagedConflict && !readOnly && command.name !== 'add' && !(command.name === pending.type && ['continue', 'abort', 'skip'].includes(command.action)) && !(command.name === 'commit' && pending.type === 'merge' && !command.amend)) {
           throw new Error('当前处于 ' + this.state.pending.type + ' 处理中，请先解决并继续，或使用对应的 --abort。');
         }
         const result = this.dispatch(command);
@@ -274,7 +278,7 @@
 
     dispatch(c) {
       switch (c.name) {
-        case 'status': return this.status();
+        case 'status': return this.status(c);
         case 'log': return this.log(c);
         case 'diff': return this.diff(c.cached);
         case 'show': return this.show(c.ref);
@@ -285,7 +289,7 @@
         case 'mv': return this.renameFile(c);
         case 'restore': return this.restore(c);
         case 'stash': return this.stash(c);
-        case 'add': return this.add(c.paths);
+        case 'add': return this.add(c);
         case 'commit': return this.commit(c.message, c);
         case 'branch': return this.branch(c);
         case 'switch': case 'checkout': return this.checkout(c);
@@ -299,7 +303,7 @@
           if (c.action === 'continue') return this.continueOperation(c.name);
           return this[c.name](c);
         case 'reset': return this.reset(c);
-        case 'fetch': return this.fetch();
+        case 'fetch': return this.fetch(c);
         case 'pull': return this.pull(c);
         case 'push': return this.push(c);
         default: throw new Error('未实现的命令。');
@@ -399,7 +403,36 @@
     }
 
     /** 分别比较 HEAD→暂存区、暂存区→工作区；查看状态不改变快照或同步远程。 */
-    status() {
+    status(c = {}) {
+      if (c.short) {
+        const head = this.headTree(), { index, work, pending } = this.state, rows = [];
+        for (const file of this.fileStatus()) {
+          const { path } = file;
+          if (file.conflict) {
+            const conflict = pending.conflicts[path];
+            const code = conflict.base === null ? 'AA' : conflict.ours === null ? 'DU' : conflict.theirs === null ? 'UD' : 'UU';
+            rows.push(code + ' ' + path);
+            continue;
+          }
+          const inHead = own(head, path), inIndex = own(index, path), inWork = own(work, path);
+          if (inHead && !inIndex && inWork) {
+            rows.push('D  ' + path);
+            rows.push('?? ' + path);
+            continue;
+          }
+          if (!inHead && !inIndex && inWork) {
+            rows.push('?? ' + path);
+            continue;
+          }
+          const x = value(head, path) === value(index, path) ? ' ' : !inHead ? 'A' : !inIndex ? 'D' : 'M';
+          const y = !inIndex || value(index, path) === value(work, path) ? ' ' : !inWork ? 'D' : 'M';
+          if (x !== ' ' || y !== ' ') rows.push(x + y + ' ' + path);
+        }
+        return {
+          output: rows.join('\n') || '（工作区干净，无变更）',
+          explanation: 'status -s / --short 用两列简写展示变更：第 1 列是暂存区相对 HEAD（A/M/D），第 2 列是工作区相对暂存区（M/D），?? 表示未跟踪，UU/AA/DU/UD 表示未解决冲突。'
+        };
+      }
       const name = this.state.head.branch || ('分离 HEAD：' + this.headId());
       const header = ['当前分支：' + name], blocks = [];
       const upstream = this.state.head.branch ? this.state.upstreams[this.state.head.branch] : null;
@@ -434,6 +467,7 @@
         const emptyResult = same(head, index) && same(index, work);
         let hint;
         if (pending.type === 'stash') hint = STASH_CONFLICT_HINT;
+        else if (pending.type === 'squash') hint = SQUASH_CONFLICT_HINT;
         else if (!conflicts.length && emptyResult && pending.type === 'cherry-pick') hint = '当前摘取改动为空，使用 git cherry-pick --skip 丢弃当前解决结果并跳过，或 git cherry-pick --abort 中止。';
         else if (!conflicts.length && emptyResult && pending.type === 'revert') hint = '当前反向改动为空，使用 git revert --abort 中止。';
         else hint = (conflicts.length ? '解决冲突并暂存后，' : '检查并暂存解决结果后，') + '使用 git ' + pending.type + ' --continue 继续，或 git ' + pending.type + ' --abort 中止。';
@@ -470,7 +504,8 @@
         const tips = commits.filter(x => pending.has(x.id) && !commits.some(child => pending.has(child.id) && child.parents.includes(x.id))).sort((a, b) => b.order - a.order);
         for (const item of tips) { ordered.push(item); pending.delete(item.id); }
       }
-      return { output: ordered.map(x => (c.graph ? '* ' : '') + x.id + ' ' + x.hash + ' ' + x.message + (c.graph ? '  [父：' + (x.parents.join(', ') || '无') + ']' : '')).join('\n'), explanation: '这里只列出可达历史；C 编号和短 ID 均为模拟标识。图形画布展示完整父子连线，文本 --graph 用父提交列表表达拓扑。' };
+      const shown = c.limit ? ordered.slice(0, c.limit) : ordered;
+      return { output: shown.map(x => (c.graph ? '* ' : '') + x.id + ' ' + x.hash + ' ' + x.message + (c.graph ? '  [父：' + (x.parents.join(', ') || '无') + ']' : '')).join('\n'), explanation: '这里只列出可达历史' + (c.limit ? '（限制最近 ' + c.limit + ' 条）' : '') + '；C 编号和短 ID 均为模拟标识。图形画布展示完整父子连线，文本 --graph 用父提交列表表达拓扑。' };
     }
 
     diff(cached) {
@@ -488,7 +523,7 @@
           output.push(...edit.lines.map(x => '+' + x.replace(/\n$/, '')));
         }
       }
-      return { output: output.join('\n') || '没有差异。', explanation: cached ? 'diff --cached 比较暂存区与 HEAD：这些内容会进入下一次提交。' : 'diff 比较工作区与暂存区；与 Git 一样，未跟踪文件不出现在此差异中。' };
+      return { output: output.join('\n') || '没有差异。', explanation: cached ? 'diff --cached / --staged 比较暂存区与 HEAD：这些内容会进入下一次提交。' : 'diff 比较工作区与暂存区；与 Git 一样，未跟踪文件不出现在此差异中。' };
     }
 
     show(ref) {
@@ -501,10 +536,11 @@
       return { output: output.join('\n\n'), explanation: 'show 查看提交说明和文件改动，不移动 HEAD。合并提交在教学版中分别与每个父提交比较。' };
     }
 
-    /** staged 从 HEAD 恢复暂存区；默认从暂存区恢复工作区，不改变提交引用。 */
+    /** staged 默认从 HEAD 恢复暂存区，工作区默认从暂存区恢复；--source 可指定任意提交作为来源。 */
     restore(c) {
-      const source = c.staged ? this.headTree() : this.state.index;
-      const known = c.staged ? keys(source, this.state.index) : keys(source);
+      const sourceId = c.source ? this.resolve(c.source) : null;
+      const source = sourceId ? this.state.commits[sourceId].tree : c.staged ? this.headTree() : this.state.index;
+      const known = sourceId || c.staged ? keys(source, this.state.index) : keys(source);
       const selected = c.paths.includes('.') ? known : [...new Set(c.paths)];
       for (const path of c.paths.filter(p => p !== '.')) {
         validPath(path);
@@ -514,6 +550,14 @@
       for (const path of selected) put(target, path, value(source, path));
       checkTreePaths(target);
       if (c.staged) this.state.index = target; else this.state.work = target;
+      if (sourceId) {
+        return {
+          output: '已从 ' + c.source + '（' + sourceId + '）恢复' + (c.staged ? '暂存区' : '工作区') + '：' + selected.join('、'),
+          explanation: c.staged
+            ? '暂存区已恢复为指定提交 ' + sourceId + ' 中的版本，工作区和 HEAD 不变。'
+            : '工作区已恢复为指定提交 ' + sourceId + ' 中的版本，暂存区和 HEAD 不变；确认后可 add 并 commit。'
+        };
+      }
       return { output: (c.staged ? '已取消暂存：' : '已恢复工作区文件：') + selected.join('、'), explanation: c.staged ? '暂存区恢复为 HEAD，工作区修改保留；已暂存的新文件变为未跟踪。' : '工作区恢复为暂存区内容，该文件尚未暂存的修改已丢弃；已暂存内容和 HEAD 不变。' };
     }
 
@@ -594,17 +638,35 @@
       return { output: c.tag + ' → ' + id, explanation: '本地标签已指向此提交，可用于 show、checkout 等引用；教学版不提供标签推送、签名或独立 tag 对象。' };
     }
 
-    add(paths) {
+    add(input) {
+      const c = Array.isArray(input) ? { paths: input } : input;
       const all = pathsWithConflicts(this.state.pending, this.state.index, this.state.work, this.headTree());
-      const selected = paths.includes('.') ? all : [...new Set(paths)];
-      for (const path of paths.filter(path => path !== '.')) { validPath(path); if (!all.includes(path)) throw new Error('找不到文件：' + path); }
-      for (const path of selected) { validPath(path); if (!all.includes(path)) throw new Error('找不到文件：' + path); }
+      let selected;
+      if (c.mode === 'update') {
+        const tracked = [...new Set([...Object.keys(this.state.index), ...(this.state.pending?.unresolved || [])])].sort();
+        if (c.paths?.length) {
+          for (const path of c.paths.filter(path => path !== '.')) { validPath(path); if (!all.includes(path)) throw new Error('找不到文件：' + path); }
+          selected = c.paths.includes('.') ? tracked : [...new Set(c.paths)].filter(path => tracked.includes(path));
+        } else {
+          selected = tracked.filter(path => value(this.state.index, path) !== value(this.state.work, path) || this.state.pending?.unresolved.includes(path));
+        }
+      } else {
+        const paths = c.paths;
+        selected = paths.includes('.') ? all : [...new Set(paths)];
+        for (const path of paths.filter(path => path !== '.')) { validPath(path); if (!all.includes(path)) throw new Error('找不到文件：' + path); }
+        for (const path of selected) { validPath(path); if (!all.includes(path)) throw new Error('找不到文件：' + path); }
+      }
       for (const path of selected) {
         put(this.state.index, path, value(this.state.work, path));
         if (this.state.pending) this.state.pending.unresolved = this.state.pending.unresolved.filter(p => p !== path);
       }
-      if (this.state.pending?.type === 'stash' && !this.state.pending.unresolved.length) this.state.pending = null;
-      return { output: '已暂存：' + (selected.join('、') || '没有改动'), explanation: 'add 将此刻的工作区内容复制到暂存区。之后继续编辑文件，不会自动更新已经暂存的内容。冲突文件 add 后视为已解决，请自行检查是否仍留有冲突标记。' };
+      if (['stash', 'squash'].includes(this.state.pending?.type) && !this.state.pending.unresolved.length) this.state.pending = null;
+      return {
+        output: '已暂存：' + (selected.join('、') || '没有改动'),
+        explanation: c.mode === 'update'
+          ? 'add -u 只暂存已跟踪文件的修改、删除和冲突解决，不纳入未跟踪的新文件。'
+          : 'add 将此刻的工作区内容复制到暂存区。之后继续编辑文件，不会自动更新已经暂存的内容。冲突文件 add 后视为已解决，请自行检查是否仍留有冲突标记。'
+      };
     }
 
     commit(message, options = {}) {
@@ -626,6 +688,10 @@
 
     branch(c) {
       if (c.action === 'list') {
+        if (c.remotes) {
+          const rows = Object.entries(this.state.tracking).map(([name, id]) => '  origin/' + name + ' → ' + id + (c.verbose ? ' ' + this.state.commits[id].message : ''));
+          return { output: rows.join('\n') || '没有本地远程跟踪分支。', explanation: '-r 仅列出本地保存的远程跟踪引用（origin/*），依据最近一次同步，不会自动联网更新。' };
+        }
         const output = Object.keys(this.state.branches).map(name => {
           const id = this.state.branches[name], upstream = this.state.upstreams[name], remote = this.state.tracking[upstream];
           let relation = '';
@@ -636,7 +702,7 @@
           return (name === this.state.head.branch ? '* ' : '  ') + name + ' → ' + id + (c.verbose ? relation + ' ' + this.state.commits[id].message : '');
         });
         if (c.all) for (const [name, id] of Object.entries(this.state.tracking)) output.push('  remotes/origin/' + name + ' → ' + id + (c.verbose ? ' ' + this.state.commits[id].message : ''));
-        return { output: output.join('\n'), explanation: '-a 同时列出本地分支与本地远程跟踪引用；-vv 显示上游和领先/落后数量，依据最近一次同步。创建分支不会自动切换。' };
+        return { output: output.join('\n'), explanation: '-a 同时列出本地分支与本地远程跟踪引用，-r 仅列远程跟踪引用，-vv 显示上游和领先/落后数量。创建分支不会自动切换。' };
       }
       if (c.action === 'rename') {
         const from = c.branch || this.state.head.branch; validBranch(c.target);
@@ -656,11 +722,36 @@
       }
       if (!own(this.state.branches, c.branch)) throw new Error('分支不存在。');
       if (c.branch === this.state.head.branch) throw new Error('不能删除当前所在分支，请先切换到其他分支。');
-      const upstream = this.state.upstreams[c.branch];
-      const target = upstream && this.state.tracking[upstream] ? this.state.tracking[upstream] : this.headId();
-      if (!this.isAncestor(this.state.branches[c.branch], target)) throw new Error('分支尚未完全合入目标，-d 拒绝删除。请先合并。');
+      const tip = this.state.branches[c.branch];
+      if (!c.force) {
+        const upstream = this.state.upstreams[c.branch];
+        const target = upstream && this.state.tracking[upstream] ? this.state.tracking[upstream] : this.headId();
+        if (!this.isAncestor(tip, target)) throw new Error('分支尚未完全合入目标，-d 拒绝删除。请先合并，或确认丢弃/已压缩合入后使用 git branch -D ' + c.branch + ' 强制删除。');
+      }
       delete this.state.branches[c.branch]; delete this.state.upstreams[c.branch];
-      return { output: '已删除分支标签 ' + c.branch, explanation: '删除分支标签不等于立即删除提交对象，旧节点仍可在图中查看。' };
+      return {
+        output: (c.force ? '已强制删除分支标签 ' : '已删除分支标签 ') + c.branch + (c.force ? '（原指向 ' + tip + '）' : ''),
+        explanation: c.force
+          ? '-D 忽略合入状态直接删除本地分支标签，适合丢弃废弃分支或清理已 Squash/Rebase 合入的分支；原提交节点仍在图中，必要时可用 reflog 或提交 ID 找回。'
+          : '删除分支标签不等于立即删除提交对象，旧节点仍可在图中查看。'
+      };
+    }
+
+    /** 切换提交时校验工作区与暂存区冲突，返回迁移后的暂存区与工作区快照。 */
+    transitionTree(id) {
+      const old = this.headTree(), target = this.state.commits[id].tree;
+      const nextIndex = clone(this.state.index), nextWork = clone(this.state.work);
+      for (const path of keys(old, target, this.state.index, this.state.work)) {
+        const from = value(old, path), to = value(target, path), staged = value(this.state.index, path), work = value(this.state.work, path);
+        if (from === to) continue;
+        if (from === undefined && staged === undefined && work !== undefined) throw new Error('切换将覆盖未跟踪文件：' + path);
+        if ((staged !== from || work !== staged) && !(staged === to && work === staged) && !(staged === from && work === to)) throw new Error('切换将覆盖本地改动：' + path + '。请先提交或处理改动。');
+        put(nextIndex, path, to); put(nextWork, path, to);
+      }
+      for (const path of keys(nextWork)) {
+        if (keys(target).some(p => p !== path && (p.startsWith(path + '/') || path.startsWith(p + '/')))) throw new Error('切换将覆盖本地文件/目录：' + path);
+      }
+      return { nextIndex, nextWork };
     }
 
     /** 允许带着不受切换影响的改动跨分支移动；会覆盖本地改动时拒绝整个操作。 */
@@ -683,7 +774,13 @@
       if (c.create) {
         validBranch(c.ref);
         if (own(this.state.branches, c.ref)) throw new Error('分支已经存在。');
-        this.state.branches[c.ref] = this.headId(); this.state.head = { branch: c.ref, id: null };
+        const id = c.startPoint ? this.resolve(c.startPoint) : this.headId();
+        if (c.startPoint) {
+          const { nextIndex, nextWork } = this.transitionTree(id);
+          this.state.index = nextIndex; this.state.work = nextWork;
+        }
+        this.state.branches[c.ref] = id; this.state.head = { branch: c.ref, id: null };
+        if (c.startPoint === 'origin/' + c.ref && own(this.state.tracking, c.ref)) this.state.upstreams[c.ref] = c.ref;
       } else {
         // 与单一 origin 的常见 Git 配置一致：已有同名跟踪引用时可创建并切换本地分支。
         if (!c.detach && !own(this.state.branches, c.ref) && own(this.state.tracking, c.ref)) {
@@ -691,23 +788,12 @@
         }
         const id = this.resolve(c.ref), isBranch = !c.detach && own(this.state.branches, c.ref);
         if (c.name === 'switch' && !isBranch && !c.detach) throw new Error('switch 需要本地分支名；查看提交请用 switch --detach 或 checkout。');
-        const old = this.headTree(), target = this.state.commits[id].tree;
-        const nextIndex = clone(this.state.index), nextWork = clone(this.state.work);
-        for (const path of keys(old, target, this.state.index, this.state.work)) {
-          const from = value(old, path), to = value(target, path), staged = value(this.state.index, path), work = value(this.state.work, path);
-          if (from === to) continue;
-          if (from === undefined && staged === undefined && work !== undefined) throw new Error('切换将覆盖未跟踪文件：' + path);
-          if ((staged !== from || work !== staged) && !(staged === to && work === staged) && !(staged === from && work === to)) throw new Error('切换将覆盖本地改动：' + path + '。请先提交或处理改动。');
-          put(nextIndex, path, to); put(nextWork, path, to);
-        }
-        for (const path of keys(nextWork)) {
-          if (keys(target).some(p => p !== path && (p.startsWith(path + '/') || path.startsWith(p + '/')))) throw new Error('切换将覆盖本地文件/目录：' + path);
-        }
+        const { nextIndex, nextWork } = this.transitionTree(id);
         this.state.head = { branch: isBranch ? c.ref : null, id: isBranch ? null : id };
         this.state.index = nextIndex; this.state.work = nextWork;
       }
       this.state.previousCheckout = previous;
-      return { output: '已切换到 ' + (this.state.head.branch || ('分离 HEAD ' + this.headId())), explanation: this.state.head.branch ? 'HEAD 现在跟随这个分支；后续提交只会移动当前分支。' : 'HEAD 直接指向提交，处于分离状态。可用 switch -c 新建分支来保存后续提交。' };
+      return { output: '已切换到 ' + (this.state.head.branch || ('分离 HEAD ' + this.headId())), explanation: this.state.head.branch ? 'HEAD 现在跟随这个分支' + (c.startPoint ? '（基于 ' + c.startPoint + ' 创建）' : '') + '；后续提交只会移动当前分支。' : 'HEAD 直接指向提交，处于分离状态。可用 switch -c 新建分支来保存后续提交。' };
     }
 
     mergeTrees(base, ours, theirs, label) {
@@ -729,16 +815,32 @@
     }
 
     merge(c) {
+      if (c.message && c.message.length > 200) throw new Error('请填写提交说明，最多 200 个字符。');
       this.requireClean('merge');
       const target = this.resolve(c.ref), current = this.headId();
       if (this.isAncestor(target, current)) return { output: 'Already up to date.', explanation: '目标历史已经包含在当前分支中，不需要新提交。' };
-      if (!c.noFF && this.isAncestor(current, target)) {
+      if (!c.noFF && !c.squash && this.isAncestor(current, target)) {
         this.moveHead(target); this.installTree(this.headTree());
         return { output: 'Fast-forward：' + current + ' → ' + target, explanation: '当前提交是目标的祖先，只移动分支标签，不创建额外合并提交。' };
       }
+      if (c.ffOnly) {
+        throw new Error('无法快进合并（--ff-only），已中止：当前分支与 ' + c.ref + ' 已分叉。请核对本地是否有误提交，或改用普通 merge / rebase 整合。');
+      }
       const saved = this.snapshot(), base = this.mergeBase(current, target);
       const result = this.mergeTrees(this.state.commits[base].tree, this.headTree(), this.state.commits[target].tree, c.ref);
-      const operation = { type: 'merge', saved, other: target, message: "Merge branch '" + c.ref + "'", unresolved: [], conflicts: {} };
+      if (c.squash) {
+        const operation = { type: 'squash', unresolved: [], conflicts: {} };
+        this.applyMerge(result, operation);
+        if (operation.unresolved.length) {
+          this.state.pending = operation;
+          return { conflict: true, output: 'CONFLICT：' + operation.unresolved.join('、'), explanation: 'merge --squash 遇到冲突。' + SQUASH_CONFLICT_HINT };
+        }
+        if (same(this.headTree(), this.state.index)) {
+          return { output: '压缩合并没有净改动（暂存区与 HEAD 一致）。', explanation: 'merge --squash 只将净改动放入暂存区且不自动提交；本次合并未产生文件变化。' };
+        }
+        return { output: '已压缩合并 ' + c.ref + ' 的改动到暂存区（未自动提交），请执行 git commit -m "说明"。', explanation: 'merge --squash 将另一分支的全部改动合并到暂存区和工作区，不移动 HEAD、不记录第二父提交；后续 commit 会生成一个普通单亲提交。' };
+      }
+      const operation = { type: 'merge', saved, other: target, message: c.message || "Merge branch '" + c.ref + "'", unresolved: [], conflicts: {} };
       this.applyMerge(result, operation);
       if (operation.unresolved.length) { this.state.pending = operation; return this.conflictResult(); }
       const id = this.newCommit(this.state.index, [current, target], operation.message);
@@ -877,15 +979,32 @@
         this.state.index = clone(target); this.state.work = { ...untracked, ...clone(target) };
       } else if (c.mode === 'mixed') this.state.index = clone(target);
       this.moveHead(id);
-      if (this.state.pending?.type === 'stash') this.state.pending = null;
+      if (['stash', 'squash'].includes(this.state.pending?.type)) this.state.pending = null;
       const meanings = { soft: '只移动分支/HEAD，暂存区和工作区保持原样。', mixed: '移动分支/HEAD，并让暂存区回到目标快照；工作区保持原样。', hard: '移动分支/HEAD，同时重置暂存区和已跟踪文件。无冲突的未跟踪文件保留。' };
       return { output: 'HEAD → ' + id + '（--' + c.mode + '）', explanation: meanings[c.mode] + ' 图中旧提交淡化显示，便于比较。' };
     }
 
-    fetch() {
+    fetch(c = {}) {
       for (const id of Object.keys(this.state.remote.commits)) this.state.commits[id] = clone(this.state.remote.commits[id]);
-      this.state.tracking = clone(this.state.remote.branches);
-      return { output: Object.entries(this.state.tracking).map(([name, id]) => 'origin/' + name + ' → ' + id).join('\n'), explanation: 'fetch 下载远程提交并更新本地的 origin/* 引用，不移动当前分支，也不改工作区。' };
+      for (const [name, id] of Object.entries(this.state.remote.branches)) this.state.tracking[name] = id;
+      const pruned = [];
+      if (c.prune) {
+        for (const name of Object.keys(this.state.tracking)) {
+          if (!own(this.state.remote.branches, name)) {
+            delete this.state.tracking[name];
+            pruned.push(name);
+          }
+        }
+      }
+      const stale = Object.keys(this.state.tracking).filter(name => !own(this.state.remote.branches, name));
+      const linesOut = Object.entries(this.state.tracking).map(([name, id]) => 'origin/' + name + ' → ' + id);
+      if (pruned.length) linesOut.push('已清理过期跟踪引用：' + pruned.map(name => 'origin/' + name).join('、'));
+      const pruneHint = pruned.length
+        ? ' 已按 --prune 移除远程已删除分支对应的本地 origin/* 跟踪引用（不删除本地分支）。'
+        : stale.length
+          ? ' 远程已删除的跟踪引用（' + stale.map(name => 'origin/' + name).join('、') + '）默认保留，可用 git fetch --prune 清理。'
+          : '';
+      return { output: linesOut.join('\n') || '没有远程分支。', explanation: 'fetch 下载远程提交并更新本地的 origin/* 引用，不移动当前分支，也不改工作区。' + pruneHint };
     }
 
     pull(c) {
@@ -897,8 +1016,9 @@
       // fetch 已经更新对象与跟踪引用；整合出错时仅恢复到 fetch 完成后的快照。
       const fetched = this.snapshot();
       try {
-        const result = c.rebase ? this.rebase({ ref: 'origin/' + branch }) : this.merge({ ref: 'origin/' + branch });
-        return { ...result, explanation: 'pull 已先执行 fetch，再执行 ' + (c.rebase ? 'rebase' : 'merge（本练习默认配置）') + '。' + result.explanation };
+        const result = c.rebase ? this.rebase({ ref: 'origin/' + branch }) : this.merge({ ref: 'origin/' + branch, ffOnly: c.ffOnly });
+        const modeText = c.rebase ? 'rebase' : c.ffOnly ? 'merge --ff-only（仅允许快进）' : 'merge（本练习默认配置）';
+        return { ...result, explanation: 'pull 已先执行 fetch，再执行 ' + modeText + '。' + result.explanation };
       } catch (error) {
         this.state = fetched;
         return {
@@ -911,6 +1031,19 @@
     }
 
     push(c) {
+      if (c.deleteRemote) {
+        validBranch(c.branch);
+        if (!own(this.state.remote.branches, c.branch)) throw new Error('共享远程不存在分支：origin/' + c.branch + '。');
+        if (this.state.pullRequests?.protected && ['main', 'dev'].includes(c.branch)) {
+          throw new Error('分支受保护：不能删除受保护的远程分支 ' + c.branch + '。');
+        }
+        delete this.state.remote.branches[c.branch];
+        delete this.state.tracking[c.branch];
+        return {
+          output: '已删除远程分支 origin/' + c.branch + '（本地分支不会自动删除）',
+          explanation: 'push --delete 会删除共享远程分支并移除本地对应的 origin/' + c.branch + ' 跟踪引用；其他身份可执行 git fetch --prune 清理过期的跟踪引用。'
+        };
+      }
       const source = c.branch || this.state.head.branch;
       if (!source || !own(this.state.branches, source)) throw new Error('找不到要推送的本地分支。');
       const destination = c.branch || this.state.upstreams[source];
@@ -920,11 +1053,24 @@
         throw new Error('分支受保护：不能直接推送 ' + destination + '。请推送功能分支并创建 PR，由其他身份审核后通过平台合并。');
       }
       const objects = { ...this.state.remote.commits, ...this.state.commits };
-      if (old && !this.isAncestor(old, id, objects)) throw new Error('推送被拒绝（non-fast-forward）：远程有本地尚未整合的历史。请先 fetch/pull 并整合，再 push。');
+      const nonFF = Boolean(old && !this.isAncestor(old, id, objects));
+      if (c.forceWithLease) {
+        const expected = own(this.state.tracking, destination) ? this.state.tracking[destination] : undefined;
+        if (expected !== old) {
+          throw new Error('推送被拒绝（stale info / --force-with-lease）：共享远程 origin/' + destination + '（' + (old || '已删除') + '）与本地跟踪记录（' + (expected || '无') + '）不一致，说明远程已有他人更新。请先 git fetch origin 核对后再处理。');
+        }
+      } else if (nonFF) {
+        throw new Error('推送被拒绝（non-fast-forward）：远程有本地尚未整合的历史。请先 fetch/pull 并整合，再 push（个人分支变基/修订后可用 git push --force-with-lease 安全覆写）。');
+      }
       for (const current of this.ancestors(id)) this.state.remote.commits[current] = clone(this.state.commits[current]);
       this.state.remote.branches[destination] = id; this.state.tracking[destination] = id;
       if (c.setUpstream) this.state.upstreams[source] = destination;
-      return { output: source + ' → origin/' + destination + '：' + id, explanation: 'push 上传提交并移动远程分支，同时更新本地对应的远程跟踪引用。它不会自动合并远程分叉。' };
+      return {
+        output: source + ' → origin/' + destination + '：' + id + (c.forceWithLease && nonFF ? '（--force-with-lease 强制更新）' : ''),
+        explanation: c.forceWithLease && nonFF
+          ? '--force-with-lease 核对本地 origin/' + destination + ' 与远程当前指向一致后安全覆写了远程分支，防止误覆盖他人新提交。'
+          : 'push 上传提交并移动远程分支，同时更新本地对应的远程跟踪引用。它不会自动合并远程分叉。'
+      };
     }
 
     /** 场景预置和快捷示例自动追加一行；协作者自由编辑通过独立仓库 commit 后再 push。 */
@@ -1113,7 +1259,7 @@
     reset: {
       title: 'Reset 对比',
       subtitle: '同样退一步，三个区域各不相同。',
-      hint: '已有三次提交。分别重置场景，试试 soft、mixed、hard。',
+      hint: '已有三次提交。可用“撤销命令”退回起点或重置场景，分别试试 soft、mixed、hard。',
       commands: ['git reset --soft HEAD~1', 'git reset --mixed HEAD~1', 'git reset --hard HEAD~1', 'git revert HEAD']
     },
     remote: {

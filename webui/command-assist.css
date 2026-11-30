@@ -1,21 +1,67 @@
 /* 独立扩展样式，沿用当前工作台和旧版离线页面的布局。 */
 #command-form { position: relative; }
-/* 身份与命令目标同时使用文字和按下状态，窄屏允许分行。 */
-.terminal-context { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 7px 10px; padding: 10px 14px; background: #172236; color: #cbd5e1; border-bottom: 1px solid #334155; }
+/* 身份与命令目标同时使用文字、角色色点与按下状态，窄屏允许分行。 */
+.terminal-context {
+  display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 7px 8px;
+  padding: 9px 12px 10px;
+  background: #131c2e; color: #cbd5e1;
+  border-bottom: 1px solid #243249;
+}
 .command-panel.has-terminal-context { overflow-y: auto; }
 .has-terminal-context .terminal { flex: 1 0 150px; min-height: 150px; }
-.terminal-modes { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; border: 1px solid #475569; border-radius: 7px; }
-.terminal-modes button { border: 1px solid transparent; border-radius: 4px; background: transparent; color: #cbd5e1; padding: 4px 9px; font: inherit; font-size: 11px; cursor: pointer; }
-.terminal-modes button[aria-pressed="true"] { color: #d1fae5; background: #065f46; border-color: #10b981; }
-.terminal-context.is-remote .terminal-modes button[aria-pressed="true"] { color: #ede9fe; background: #5b21b6; border-color: #a78bfa; }
-.terminal-context.is-integrator .terminal-modes button[aria-pressed="true"] { color: #dbeafe; background: #1e40af; border-color: #60a5fa; }
-.terminal-modes button:focus-visible, .terminal-branch select:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
-.terminal-branch { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 10px; }
-.terminal-branch select { min-width: 70px; max-width: 150px; padding: 4px; border: 1px solid #64748b; border-radius: 4px; background: #0f172a; color: #f1f5f9; }
-.terminal-scope { flex-basis: 100%; margin: 0; color: #a7f3d0; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
-.terminal-context.is-remote .terminal-scope { color: #ddd6fe; }
-.terminal-context.is-integrator .terminal-scope { color: #bfdbfe; }
-.terminal-branch[hidden] { display: none; }
+
+.terminal-modes {
+  flex: 1 1 100%;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px;
+  padding: 3px;
+  border: 1px solid #243249; border-radius: 9px;
+  background: #0b1220;
+  box-shadow: inset 0 1px 2px rgba(2, 6, 23, 0.45);
+}
+.terminal-modes button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 0; min-height: 28px; padding: 4px 6px;
+  border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: #94a3b8;
+  font: inherit; font-size: 11.5px; font-weight: 500; white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.terminal-modes button::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; flex: none;
+  opacity: 0.5; transition: opacity 0.15s ease, box-shadow 0.15s ease;
+}
+#terminal-local::before { background: #34d399; }
+#terminal-remote::before { background: #a78bfa; }
+#terminal-integrator::before { background: #60a5fa; }
+.terminal-modes button:hover:not(:disabled):not([aria-pressed="true"]) {
+  color: #e2e8f0; background: rgba(148, 163, 184, 0.08);
+}
+.terminal-modes button:hover:not(:disabled)::before { opacity: 0.85; }
+.terminal-modes button[aria-pressed="true"] {
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(2, 6, 23, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+.terminal-modes button[aria-pressed="true"]::before { opacity: 1; }
+#terminal-local[aria-pressed="true"] {
+  color: #ecfdf5;
+  background-color: rgba(16, 185, 129, 0.24);
+  border-color: rgba(52, 211, 153, 0.55);
+}
+#terminal-local[aria-pressed="true"]::before { box-shadow: 0 0 8px rgba(52, 211, 153, 0.75); }
+#terminal-remote[aria-pressed="true"] {
+  color: #f5f3ff;
+  background-color: rgba(139, 92, 246, 0.26);
+  border-color: rgba(167, 139, 250, 0.58);
+}
+#terminal-remote[aria-pressed="true"]::before { box-shadow: 0 0 8px rgba(167, 139, 250, 0.75); }
+#terminal-integrator[aria-pressed="true"] {
+  color: #eff6ff;
+  background-color: rgba(59, 130, 246, 0.26);
+  border-color: rgba(96, 165, 250, 0.58);
+}
+#terminal-integrator[aria-pressed="true"]::before { box-shadow: 0 0 8px rgba(96, 165, 250, 0.75); }
+.terminal-modes button:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
 .command-completions {
   position: absolute; z-index: 30; bottom: calc(100% - 2px); left: 10px; right: 10px;
   max-height: min(280px, 44vh); overflow: auto; padding: 5px;
@@ -206,24 +252,6 @@
 .editor-mode-bar button[aria-pressed="true"] { color: #065f46; background: #d1fae5; border-color: #34d399; font-weight: 700; }
 #editor-remote[aria-pressed="true"] { color: #5b21b6; background: #ede9fe; border-color: #a78bfa; }
 #editor-integrator[aria-pressed="true"] { color: #1e40af; background: #dbeafe; border-color: #60a5fa; }
-.remote-editor-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 14px; background: var(--actor-surface); border-bottom: 1px solid var(--actor-border); }
-.remote-editor-toolbar label, .remote-editor-actions label { font-size: 12px; font-weight: 700; }
-.remote-editor-toolbar select { min-width: 90px; max-width: 100%; padding: 5px 8px; background: #fff; color: #0f172a; border: 1px solid #94a3b8; border-radius: 6px; }
-.remote-editor-base { flex-basis: 100%; margin: 0; color: #475569; font-size: 11px; overflow-wrap: anywhere; }
-.remote-editor-base.error { color: #b91c1c; }
-.remote-editor-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--actor-border); background: var(--actor-surface); }
-.remote-editor-actions input { flex: 1; min-width: 160px; padding: 8px 10px; border: 1px solid #94a3b8; border-radius: 6px; background: #fff; color: #0f172a; font: inherit; font-size: 12px; }
-.remote-editor-actions button:disabled { opacity: .5; cursor: not-allowed; }
-.remote-command-hint { flex-basis: 100%; margin: 0; color: #475569; font-size: 11px; line-height: 1.6; }
-.remote-editor-toolbar[hidden], .remote-editor-actions[hidden] { display: none; }
-.files-panel.editing-remote { --actor-surface: #f5f3ff; --actor-border: #ddd6fe; overflow: auto; }
+.files-panel.editing-remote { --actor-surface: #f5f3ff; --actor-border: #ddd6fe; }
 .files-panel.editing-integrator { --actor-surface: #eff6ff; --actor-border: #bfdbfe; }
-/* 新增控制栏不能挤掉文件内容；小屏三栏纵排后由内容撑高，避免最后一栏被遮住。 */
-.editing-remote .areas { flex-shrink: 0; min-height: 180px; }
 .editing-remote .area-heading { background: var(--actor-surface); }
-@media (max-width: 960px) {
-  .files-panel.editing-remote { flex: none; }
-  .editing-remote .areas { flex: none; grid-auto-rows: minmax(160px, auto); }
-  .remote-editor-actions input { flex-basis: 100%; font-size: 16px; }
-  .remote-editor-toolbar select { font-size: 16px; }
-}

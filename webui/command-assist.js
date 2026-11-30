@@ -3,30 +3,30 @@
   'use strict';
   const { ACTORS, hasConflictMarkers } = typeof module !== 'undefined' && module.exports ? require('./simulator.js') : root.GitSimulator;
   const catalog = {
-    status: ['查看仓库与文件状态', 'status'],
-    log: ['查看提交历史', 'log [--oneline] [--graph] [--all]'],
-    diff: ['查看文件差异', 'diff [--cached]'],
+    status: ['查看仓库与文件状态', 'status [-s | --short]'],
+    log: ['查看提交历史', 'log [--oneline] [--graph] [--all] [-n <数量>]'],
+    diff: ['查看文件差异', 'diff [--cached | --staged]'],
     show: ['查看提交说明和文件改动', 'show [引用]'],
-    restore: ['取消暂存或丢弃未暂存修改', 'restore [--staged] <文件…> | restore [--staged] .'],
+    restore: ['取消暂存、丢弃修改或按提交恢复文件', 'restore [--source=<引用>] [--staged] <文件…> | restore [--staged] .'],
     stash: ['临时保存与恢复改动', 'stash push [-u] [-m "说明"] | stash list | stash (pop|apply|drop) [stash@{n}] | stash clear'],
     remote: ['查看虚拟远程仓库', 'remote [-v]'],
-    add: ['暂存文件的当前内容', 'add <文件…> | add .'],
+    add: ['暂存文件的当前内容', 'add <文件…> | add . | add -A | add -u [文件…]'],
     commit: ['保存提交或修订最近一次提交', 'commit [-a] -m "说明" | commit --amend (-m "说明" | --no-edit)'],
-    branch: ['列出、创建、改名或删除分支', 'branch [-a] [-vv] | branch <名称> [引用] | branch -m [旧名] <新名> | branch -d <名称>'],
-    switch: ['专门切换或创建分支', 'switch <分支> | switch -c <新分支> | switch - | switch --detach <引用>'],
-    checkout: ['切换分支、查看提交或恢复文件', 'checkout <引用> | checkout -b <新分支> | checkout [引用] -- <文件>'],
+    branch: ['列出、创建、改名或删除分支', 'branch [-a | -r] [-vv] | branch <名称> [引用] | branch -m [旧名] <新名> | branch (-d | -D) <名称>'],
+    switch: ['专门切换或创建分支', 'switch <分支> | switch -c <新分支> [起点] | switch - | switch --detach <引用>'],
+    checkout: ['切换分支、查看提交或恢复文件', 'checkout <引用> | checkout -b <新分支> [起点] | checkout [引用] -- <文件>'],
     'cherry-pick': ['把指定提交的改动摘取到当前分支', 'cherry-pick <提交…> | cherry-pick (--continue | --abort | --skip)'],
     reflog: ['查看本页面的 HEAD 更新记录', 'reflog [--oneline]；用 HEAD@{n} 找回历史位置'],
     tag: ['列出、创建或删除本地版本标签', 'tag [名称 [引用]] | tag -a <名称> [引用] -m "说明" | tag -d <名称>'],
     rm: ['删除跟踪文件并暂存，或仅取消跟踪', 'rm [--cached] <文件…>'],
     mv: ['移动或改名普通文件', 'mv <来源文件> <目标文件>'],
-    merge: ['合并另一条历史', 'merge [--no-ff] <引用> | merge --continue | merge --abort'],
+    merge: ['合并另一条历史', 'merge [--no-ff | --ff-only | --squash] [-m "说明"] <引用> | merge --continue | merge --abort'],
     rebase: ['把提交重放到新基点', 'rebase <引用> | rebase --continue | rebase --abort'],
     reset: ['调整 HEAD、暂存区或工作区', 'reset [--soft | --mixed | --hard] [引用]'],
     revert: ['用新提交撤回一次改动', 'revert <普通提交> | revert --continue | revert --abort'],
-    fetch: ['下载虚拟远程的最新历史', 'fetch [origin]'],
-    pull: ['下载并整合远程历史', 'pull [--rebase | --no-rebase] [origin [分支]]'],
-    push: ['推送本地提交到虚拟远程', 'push [origin [分支]] | push -u origin <分支>']
+    fetch: ['下载虚拟远程的最新历史', 'fetch [--prune | -p] [origin]'],
+    pull: ['下载并整合远程历史', 'pull [--rebase | --no-rebase | --ff-only] [origin [分支]]'],
+    push: ['推送、安全覆写或删除虚拟远程分支', 'push [--force-with-lease] [origin [分支]] | push (-u | --set-upstream) origin <分支> | push origin (--delete | -d) <分支>']
   };
   const quote = text => /^[^\s"'\\;&|`<>]+$/.test(text) ? text : '"' + text.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
   const headId = state => state.head.branch ? state.branches[state.head.branch] : state.head.id;
@@ -114,19 +114,44 @@
       const [name, ...args] = before, positional = args.filter(x => !x.startsWith('-'));
       const options = (items) => { for (const [flag, description] of items) if (!args.includes(flag)) offer(flag, description); };
       switch (name) {
-        case 'log': options([['--oneline', '每个提交显示一行'], ['--graph', '显示父子拓扑'], ['--all', '显示所有本地引用可达的历史']]); break;
-        case 'diff': if (!args.length) offer('--cached', '比较暂存区与 HEAD'); break;
+        case 'status':
+          if (!args.length) options([['-s', '以两列简写展示变更状态'], ['--short', '以两列简写展示变更状态']]);
+          break;
+        case 'log':
+          if (args.at(-1) === '-n') { offer('5', '示例：查看最近 5 条提交', '数量'); offer('10', '示例：查看最近 10 条提交', '数量'); }
+          else {
+            options([['--oneline', '每个提交显示一行'], ['--graph', '显示父子拓扑'], ['--all', '显示所有本地引用可达的历史']]);
+            if (!args.includes('-n') && !args.some(x => /^-[1-9]\d*$/.test(x))) offer('-n', '限制显示最近多少条提交');
+          }
+          break;
+        case 'diff': if (!args.length) options([['--cached', '比较暂存区与 HEAD'], ['--staged', '比较暂存区与 HEAD（--cached 同义写法）']]); break;
         case 'show': if (!args.length) refs(); break;
         case 'remote': if (!args.length) offer('-v', '查看模拟远程的获取与推送信息'); break;
         case 'restore': {
           if (state.pending) break;
-          if (!args.length) offer('--staged', '取消暂存，保留工作区修改');
-          if (args.some(x => x.startsWith('-') && x !== '--staged')) break;
-          const staged = args[0] === '--staged';
-          offer('.', staged ? '取消全部暂存，保留工作区修改' : '丢弃所有已跟踪文件的未暂存修改', '文件');
+          if (['--source', '-s'].includes(args.at(-1))) { refs(); break; }
+          if (prefix.startsWith('--source=')) {
+            for (const branch of Object.keys(state.branches)) offer('--source=' + branch, '从本地分支快照恢复', '引用');
+            for (const branch of Object.keys(state.tracking)) offer('--source=origin/' + branch, '从远程跟踪引用恢复', '引用');
+            for (const tag of Object.keys(state.tags || {})) offer('--source=' + tag, '从标签快照恢复', '标签');
+            offer('--source=HEAD', '从当前提交恢复', '引用');
+            offer('--source=HEAD~1', '从上一提交恢复', '引用');
+            for (const commit of Object.values(state.commits).sort((a, b) => b.order - a.order)) offer('--source=' + commit.id, commit.message, '提交');
+            break;
+          }
+          const hasSource = args.some(x => x === '--source' || x === '-s' || x.startsWith('--source='));
+          const staged = args.includes('--staged');
+          if (!staged) offer('--staged', '恢复暂存区（默认从 HEAD 取消暂存，保留工作区）');
+          if (!hasSource) { offer('--source=', '从指定提交恢复文件，如 --source=HEAD~1', '参数', 'prefix'); offer('-s', '--source 的简写，后接提交引用'); }
+          const usedPaths = [];
+          for (let i = 0; i < args.length; i++) {
+            if (['--source', '-s'].includes(args[i])) { i++; continue; }
+            if (!args[i].startsWith('-')) usedPaths.push(args[i]);
+          }
+          offer('.', staged ? '恢复全部暂存区路径' : hasSource ? '从指定提交恢复全部已跟踪文件' : '丢弃所有已跟踪文件的未暂存修改', '文件');
           for (const file of context.files) {
-            const known = Object.hasOwn(state.index, file.path) || (staged && Object.hasOwn(state.commits[headId(state)].tree, file.path));
-            if (known && !args.includes(file.path)) offer(file.path, staged ? '取消该文件暂存，保留修改' : '恢复为暂存区内容，丢弃未暂存修改', '文件');
+            const known = Object.hasOwn(state.index, file.path) || ((staged || hasSource) && Object.hasOwn(state.commits[headId(state)].tree, file.path));
+            if (known && !usedPaths.includes(file.path)) offer(file.path, staged ? '恢复该文件暂存区快照' : hasSource ? '从指定提交恢复该文件到工作区' : '恢复为暂存区内容，丢弃未暂存修改', '文件');
           }
           break;
         }
@@ -144,9 +169,20 @@
           }
           break;
         case 'add': {
-          offer('.', '暂存所有新增、修改和删除', '文件');
+          if (['-A', '--all'].includes(args[0])) break;
+          const updateOnly = ['-u', '--update'].includes(args[0]);
+          if (!updateOnly) offer('.', '暂存所有新增、修改和删除', '文件');
           const paths = [...context.files].sort((a, b) => Number(b.unstaged || b.untracked || b.conflict) - Number(a.unstaged || a.untracked || a.conflict));
-          for (const file of paths) if (!args.includes(file.path)) offer(file.path, file.conflict ? '冲突文件：检查内容后暂存' : file.untracked ? '未跟踪文件：add 后纳入暂存区' : file.unstaged ? '有待暂存的改动' : '已跟踪文件', '文件');
+          for (const file of paths) {
+            if (updateOnly && !Object.hasOwn(state.index, file.path) && !file.conflict) continue;
+            if (!args.includes(file.path)) offer(file.path, file.conflict ? '冲突文件：检查内容后暂存' : file.untracked ? '未跟踪文件：add 后纳入暂存区' : file.unstaged ? '有待暂存的改动' : '已跟踪文件', '文件');
+          }
+          if (!args.length) {
+            offer('-u', '仅暂存已跟踪文件的修改和删除（不含未跟踪）');
+            offer('-A', '暂存全部新增、修改和删除');
+            offer('--update', '-u 的完整写法');
+            offer('--all', '-A 的完整写法');
+          }
           break;
         }
         case 'commit':
@@ -154,11 +190,16 @@
           else { if (!args.includes('-m') && !args.includes('--no-edit') && !args.includes('-am')) offer('-m', '填写提交说明'); if (!args.includes('-a') && !args.includes('-am')) offer('-a', '自动暂存已跟踪文件，不包含未跟踪文件'); if (!args.includes('--amend')) offer('--amend', '用新提交替换最近提交的位置'); else if (!args.includes('-m')) offer('--no-edit', '沿用原提交说明'); }
           break;
         case 'branch':
-          if (!args.length) { offer('-d', '仅删除已合入的非当前分支'); offer('-m', '修改本地分支名称'); options([['-a', '列出本地与远程跟踪分支'], ['-vv', '查看上游与领先/落后关系']]); newBranch(); }
-          else if (args.length === 1 && args[0] === '-d') {
-            for (const name of Object.keys(state.branches)) if (name !== state.head.branch) offer(name, '待删除的本地分支，请确认已合入', '分支');
+          if (!args.length) { offer('-d', '仅删除已合入的非当前分支'); offer('-D', '强制删除非当前本地分支（忽略合入检查）'); offer('-m', '修改本地分支名称'); options([['-a', '列出本地与远程跟踪分支'], ['-r', '仅列出本地远程跟踪分支'], ['-vv', '查看上游与领先/落后关系']]); newBranch(); }
+          else if (args.length === 1 && ['-d', '-D'].includes(args[0])) {
+            for (const name of Object.keys(state.branches)) if (name !== state.head.branch) offer(name, args[0] === '-D' ? '待强制删除的本地分支' : '待删除的本地分支，请确认已合入', '分支');
           }
-          else if (args.every(x => ['-a', '-vv'].includes(x))) options([['-a', '列出本地与远程跟踪分支'], ['-vv', '查看上游与领先/落后关系']]);
+          else if (args.every(x => ['-a', '-r', '-vv'].includes(x))) {
+            const listFlags = [['-vv', '查看上游与领先/落后关系']];
+            if (!args.includes('-r')) listFlags.unshift(['-a', '列出本地与远程跟踪分支']);
+            if (!args.includes('-a')) listFlags.unshift(['-r', '仅列出本地远程跟踪分支']);
+            options(listFlags);
+          }
           else if (args[0] === '-m') { if (args.length === 1) refs(true); newBranch(); }
           else if (args.length === 1 && !args[0].startsWith('-')) refs();
           break;
@@ -166,17 +207,41 @@
           if (name === 'checkout' && args.includes('--')) {
             if (!args.includes('.')) offer('.', '恢复全部来源文件，不切换分支', '文件');
             for (const file of context.files) if (!args.includes(file.path) && (args.indexOf('--') !== 0 || Object.hasOwn(state.index, file.path))) offer(file.path, '恢复文件内容，不切换分支', '文件');
-          } else if (!args.length) { offer(name === 'switch' ? '-c' : '-b', '创建并切换到新分支'); offer('--detach', '查看指定提交，进入分离 HEAD'); if (state.previousCheckout) offer('-', '回到上一次切换的位置'); if (name === 'checkout') offer('--', '恢复文件，不切换分支'); refs(name === 'switch'); for (const branch of Object.keys(state.tracking)) if (!Object.hasOwn(state.branches, branch)) offer(branch, '从 origin/' + branch + ' 创建同名本地分支并切换', '分支'); }
+          } else if (!args.length) { offer(name === 'switch' ? '-c' : '-b', '创建并切换到新分支（可指定起点）'); offer('--detach', '查看指定提交，进入分离 HEAD'); if (state.previousCheckout) offer('-', '回到上一次切换的位置'); if (name === 'checkout') offer('--', '恢复文件，不切换分支'); refs(name === 'switch'); for (const branch of Object.keys(state.tracking)) if (!Object.hasOwn(state.branches, branch)) offer(branch, '从 origin/' + branch + ' 创建同名本地分支并切换', '分支'); }
           else if (args.length === 1 && args[0] === (name === 'switch' ? '-c' : '-b')) newBranch();
+          else if (args.length === 2 && args[0] === (name === 'switch' ? '-c' : '-b')) refs();
           else if (args[0] === '--detach' && args.length === 1) refs();
           break;
-        case 'merge': case 'rebase': case 'revert': case 'cherry-pick':
+        case 'merge':
+          if (!args.length && state.pending?.type === 'merge') {
+            if (!state.pending.unresolved.length) offer('--continue', '已暂存解决结果后继续');
+            offer('--abort', '中止操作并恢复开始前的状态');
+          } else if (!state.pending) {
+            if (args.at(-1) === '-m') { if (!prefix) offer('', '在引号内填写合并提交说明', '说明', 'message'); break; }
+            const hasMode = args.some(x => ['--no-ff', '--ff-only', '--squash'].includes(x));
+            const hasMessage = args.includes('-m');
+            const mergeRefs = [];
+            for (let i = 0; i < args.length; i++) {
+              if (args[i] === '-m') { i++; continue; }
+              if (!args[i].startsWith('-')) mergeRefs.push(args[i]);
+            }
+            if (!hasMode) {
+              offer('--no-ff', '需要合并时强制创建双亲合并提交');
+              if (!hasMessage) {
+                offer('--ff-only', '仅允许快进合并，历史分叉则中止报错');
+                offer('--squash', '把目标分支改动压缩到暂存区，等待手动 commit');
+              }
+            }
+            if (!hasMessage && !args.includes('--ff-only') && !args.includes('--squash')) offer('-m', '自定义合并提交说明');
+            if (!mergeRefs.length) refs();
+          }
+          break;
+        case 'rebase': case 'revert': case 'cherry-pick':
           if (!args.length && state.pending?.type === name) {
             if (!state.pending.unresolved.length && (name !== 'cherry-pick' || context.files.some(f => f.staged))) offer('--continue', '已暂存解决结果后继续');
             offer('--abort', '中止操作并恢复开始前的状态');
             if (name === 'cherry-pick') offer('--skip', '丢弃当前摘取结果并继续后续提交');
-          } else if (!state.pending && !positional.length && !args.some(x => x !== '--no-ff')) {
-            if (name === 'merge' && !args.length) offer('--no-ff', '需要合并时创建双亲提交');
+          } else if (!state.pending && !positional.length && !args.length) {
             refs();
           }
           else if (name === 'cherry-pick' && !state.pending && args.every(x => !x.startsWith('-'))) refs();
@@ -196,21 +261,41 @@
           if (!args.some(x => x.startsWith('-'))) options([['--soft', '仅移动 HEAD，保留暂存区和工作区'], ['--mixed', '移动 HEAD 并重置暂存区，保留工作区'], ['--hard', '同时覆盖已跟踪的工作区改动，请谨慎']]);
           if (!positional.length) refs();
           break;
-        case 'fetch': if (!args.length) offer('origin', '虚拟远程仓库', '远程'); break;
-        case 'pull': case 'push':
-          if (!args.some(x => x.startsWith('-'))) options(name === 'pull' ? [['--rebase', '下载后使用变基整合'], ['--no-rebase', '下载后使用合并整合']] : [['-u', '推送并设置上游，需要 origin 和分支']]);
+        case 'fetch':
+          if (!args.some(x => ['--prune', '-p'].includes(x))) options([['--prune', '获取更新并清理远程已删除的跟踪引用'], ['-p', '--prune 的简写']]);
           if (!positional.length) offer('origin', '虚拟远程仓库', '远程');
-          else if (positional.length === 1 && positional[0] === 'origin') for (const branch of Object.keys(name === 'push' ? state.branches : state.remote.branches)) offer(branch, name === 'push' ? '要推送的本地分支' : '要拉取的远程分支', '分支');
           break;
+        case 'pull':
+          if (!args.some(x => x.startsWith('-'))) options([['--ff-only', '仅允许快进整合，分叉则中止报错'], ['--rebase', '下载后使用变基整合'], ['--no-rebase', '下载后使用合并整合']]);
+          if (!positional.length) offer('origin', '虚拟远程仓库', '远程');
+          else if (positional.length === 1 && positional[0] === 'origin') for (const branch of Object.keys(state.remote.branches)) offer(branch, '要拉取的远程分支', '分支');
+          break;
+        case 'push': {
+          const hasUpstream = args.some(x => ['-u', '--set-upstream'].includes(x));
+          const hasDelete = args.some(x => ['--delete', '-d'].includes(x));
+          const hasLease = args.includes('--force-with-lease');
+          if (!hasDelete) {
+            if (!hasUpstream) options([['-u', '推送并设置上游，需要 origin 和分支'], ['--set-upstream', '-u 的完整写法']]);
+            if (!hasLease) offer('--force-with-lease', '核对远程未变更后安全覆写（常用于 rebase/amend 后）');
+            if (!hasUpstream && !hasLease) options([['--delete', '删除共享远程分支，需要 origin 和分支'], ['-d', '--delete 的简写']]);
+          }
+          if (!positional.length) offer('origin', '虚拟远程仓库', '远程');
+          else if (positional.length === 1 && positional[0] === 'origin') {
+            for (const branch of Object.keys(hasDelete ? state.remote.branches : state.branches)) {
+              offer(branch, hasDelete ? '要删除的共享远程分支' : '要推送的本地分支', '分支');
+            }
+          }
+          break;
+        }
       }
     }
     const seen = new Set();
-    return choices.filter(c => (c.edit || (c.text.startsWith(prefix) && c.text !== active.value)) && !seen.has(c.text) && seen.add(c.text)).slice(0, 12).map(c => {
+    return choices.filter(c => (c.edit === 'message' || (c.text.startsWith(prefix) && c.text !== active.value)) && !seen.has(c.text) && seen.add(c.text)).slice(0, 12).map(c => {
       const text = c.edit === 'message' ? '""' : quote(c.text);
       const suffix = input.slice(active.end), space = !c.edit && !suffix ? ' ' : '';
       const value = input.slice(0, active.start) + text + space + suffix;
-      const cursor = active.start + text.length + space.length - (c.edit ? 1 : 0);
-      return { label: c.edit ? '"说明"' : c.text, description: c.description, kind: c.kind, value, start: cursor, end: cursor };
+      const cursor = active.start + text.length + space.length - (c.edit === 'message' ? 1 : 0);
+      return { label: c.edit === 'message' ? '"说明"' : c.text, description: c.description, kind: c.kind, value, start: cursor, end: cursor };
     });
   }
 
@@ -222,10 +307,16 @@
     const protectedCurrent = context.state?.pullRequests?.protected && ['main', 'dev'].includes(currentTarget);
     if (name === 'commit' && protectedCurrent) return 'commit 只保存本地提交。当前目标受保护，请在功能分支发布，再通过 PR 审核合入。';
     if (name === 'push' && context.state) {
-      const args = parts.slice(parts[0]?.value === 'git' ? 2 : 1).map(item => item.value).filter(item => !item.startsWith('-'));
+      const rawArgs = parts.slice(parts[0]?.value === 'git' ? 2 : 1).map(item => item.value);
+      const args = rawArgs.filter(item => !item.startsWith('-'));
+      const deleting = rawArgs.some(item => ['--delete', '-d'].includes(item));
       const source = args[0] === 'origin' && args[1] ? args[1] : context.state.head.branch;
       const target = args[0] === 'origin' && args[1] ? args[1] : context.state.upstreams[source];
-      if (context.state.pullRequests?.protected && ['main', 'dev'].includes(target)) return '目标分支受保护：请推送功能分支，再通过 PR 审核合入。';
+      if (context.state.pullRequests?.protected && ['main', 'dev'].includes(target)) {
+        return deleting
+          ? '目标分支受保护：不能删除受保护的远程公共分支。'
+          : '目标分支受保护：请推送功能分支，再通过 PR 审核合入。';
+      }
     }
     if (context.mode === 'remote') {
       if (name === 'commit') return '协作者用法：git ' + catalog.commit[1] + ' · 保存到协作者本地，之后 git push 发布到共享远程';
@@ -267,10 +358,11 @@
       const remainingMarkers = Object.keys(op.conflicts).some(hasMarkers);
       const ready = changed.filter(f => !hasMarkers(f.path));
       if (ready.length) add('git add ' + ready.map(f => quote(f.path)).join(' '), '检查解决结果后，将这些文件标记为已解决');
-      if (op.type !== 'stash' && !op.unresolved.length && !changed.length && !remainingMarkers && (op.type !== 'cherry-pick' || staged)) add('git ' + op.type + ' --continue', '解决结果已暂存，继续完成本次操作');
+      if (!['stash', 'squash'].includes(op.type) && !op.unresolved.length && !changed.length && !remainingMarkers && (op.type !== 'cherry-pick' || staged)) add('git ' + op.type + ' --continue', '解决结果已暂存，继续完成本次操作');
       if (op.type === 'cherry-pick') add('git cherry-pick --skip', '若当前改动为空或不需要此提交，跳过当前摘取');
       add('git status', remainingMarkers || op.unresolved.length ? '先在文件区解决冲突，再暂存解决结果' : '核对解决状态与暂存内容');
       if (op.type === 'stash') add('git stash list', '恢复发生冲突，原 stash 记录仍保留；解决后 add 即可');
+      else if (op.type === 'squash') add('git reset --hard HEAD', '放弃本次压缩合并，恢复暂存区和工作区到 HEAD');
       else add('git ' + op.type + ' --abort', '放弃本次操作，恢复开始前的仓库状态');
     } else if (changed.length || staged) {
       if (changed.length) add('git add ' + (changed.length <= 2 ? changed.map(f => quote(f.path)).join(' ') : '.'), '将工作区的改动放入暂存区');
@@ -295,7 +387,7 @@
         if (!stale) recommendIntegration(state, current, upstream, add);
       } else {
         if (remote && !ancestor(state, remote, current)) add('git pull --no-rebase origin ' + quote(upstream), '本地缺少远程历史，下载后合并');
-        if (!protectedPush && ['branches', 'conflict'].includes(scene) && state.branches.bugFix && !ancestor(state, state.branches.bugFix, current)) add('git merge bugFix', '把 bugFix 的改动合并到当前分支');
+        if (['branches', 'conflict'].includes(scene) && state.branches.bugFix && !ancestor(state, state.branches.bugFix, current)) add('git merge bugFix', '把 bugFix 的改动合并到当前分支');
         if (scene === 'rebase' && state.head.branch !== 'main' && !ancestor(state, state.branches.main, current)) add('git rebase main', '把当前分支的提交重放到 main 之上');
         if (scene === 'rescue' && state.head.branch === 'main' && state.branches.experiment && !ancestor(state, state.branches.experiment, current) && state.commits[current]?.tree['hello.txt'] !== state.commits[state.branches.experiment]?.tree['hello.txt']) add('git cherry-pick experiment', '仅摘取 experiment 最新提交中的问候修复');
         if (scene === 'reset' && state.commits[current]?.parents.length) add('git reset --soft HEAD~1', '只移动分支指针，观察改动保留在暂存区');
@@ -305,7 +397,7 @@
       if (state.stashes.length) add('git stash pop', '恢复最近一份临时改动；冲突时记录会保留');
       add('git log --oneline --graph --all', '观察提交历史与分支指向');
       add('git status', '查看当前分支、文件和同步状态');
-      if (context.mode === 'remote' || (scene === 'basic' && context.mode !== 'integrator')) add('git switch -c feature', '工作区干净，可以创建分支继续练习');
+      if (!protectedPush && (context.mode === 'remote' || (scene === 'basic' && context.mode !== 'integrator'))) add('git switch -c feature', '工作区干净，可以创建分支继续练习');
     }
     return result.slice(0, 4);
   }

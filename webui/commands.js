@@ -37,13 +37,28 @@
     const plain = value => value && !value.startsWith('-');
     if (!name) throw new Error('请输入 Git 命令，例如 git status。');
     switch (name) {
-      case 'status': if (a.length) invalid(); return { name };
+      case 'status':
+        if (a.length > 1 || (a.length && !['-s', '--short'].includes(a[0]))) invalid();
+        return { name, short: a.length > 0 };
       case 'reflog': if (a.length && !(a.length === 1 && a[0] === '--oneline')) invalid(); return { name };
-      case 'log':
-        if (a.some(x => !['--oneline', '--graph', '--all'].includes(x)) || new Set(a).size !== a.length) invalid();
-        return { name, all: a.includes('--all'), graph: a.includes('--graph'), oneline: a.includes('--oneline') };
+      case 'log': {
+        let all = false, graph = false, oneline = false, limit = null;
+        for (let i = 0; i < a.length; i++) {
+          if (a[i] === '--all' && !all) all = true;
+          else if (a[i] === '--graph' && !graph) graph = true;
+          else if (a[i] === '--oneline' && !oneline) oneline = true;
+          else if (a[i] === '-n' && limit === null && /^[1-9]\d*$/.test(a[i + 1] || '')) {
+            limit = Number(a[++i]);
+            if (!Number.isSafeInteger(limit) || limit > 10000) invalid();
+          } else if (/^-[1-9]\d*$/.test(a[i]) && limit === null) {
+            limit = Number(a[i].slice(1));
+            if (!Number.isSafeInteger(limit) || limit > 10000) invalid();
+          } else invalid();
+        }
+        return { name, all, graph, oneline, limit };
+      }
       case 'diff':
-        if (a.length > 1 || (a.length && a[0] !== '--cached')) invalid();
+        if (a.length > 1 || (a.length && !['--cached', '--staged'].includes(a[0]))) invalid();
         return { name, cached: a.length > 0 };
       case 'show':
         if (a.length > 1 || a.some(x => !plain(x))) invalid();
@@ -52,9 +67,21 @@
         if (a.length > 1 || (a.length && a[0] !== '-v')) invalid();
         return { name, verbose: a.length > 0 };
       case 'restore': {
-        const staged = a[0] === '--staged', paths = staged ? a.slice(1) : a;
-        if (!paths.length || paths.some(x => !plain(x))) invalid();
-        return { name, staged, paths };
+        let staged = false, source = null;
+        const paths = [];
+        for (let i = 0; i < a.length; i++) {
+          if (a[i] === '--staged' && !staged) staged = true;
+          else if (a[i].startsWith('--source=') && source === null) {
+            const value = a[i].slice(9);
+            if (!plain(value)) invalid();
+            source = value;
+          } else if (['--source', '-s'].includes(a[i]) && source === null && plain(a[i + 1])) {
+            source = a[++i];
+          } else if (plain(a[i])) paths.push(a[i]);
+          else invalid();
+        }
+        if (!paths.length) invalid();
+        return { name, staged, source, paths };
       }
       case 'stash': {
         const action = a[0] || 'push';
@@ -71,7 +98,15 @@
         }
         return { name, action, includeUntracked, message };
       }
-      case 'add': if (!a.length || a.some(x => !plain(x))) invalid(); return { name, paths: a };
+      case 'add':
+        if (a.length === 1 && ['-A', '--all'].includes(a[0])) return { name, mode: 'all', paths: ['.'] };
+        if (a.length >= 1 && ['-u', '--update'].includes(a[0])) {
+          const paths = a.slice(1);
+          if (paths.some(x => !plain(x))) invalid();
+          return { name, mode: 'update', paths };
+        }
+        if (!a.length || a.some(x => !plain(x))) invalid();
+        return { name, paths: a };
       case 'rm': {
         const cached = a[0] === '--cached', paths = cached ? a.slice(1) : a;
         if (!paths.length || paths.some(x => !plain(x))) invalid();
@@ -104,10 +139,12 @@
       }
       case 'branch':
         if (!a.length) return { name, action: 'list' };
-        if (a.every(x => ['-a', '-vv'].includes(x)) && new Set(a).size === a.length) return { name, action: 'list', all: a.includes('-a'), verbose: a.includes('-vv') };
+        if (a.every(x => ['-a', '-r', '-vv'].includes(x)) && new Set(a).size === a.length && !(a.includes('-a') && a.includes('-r'))) {
+          return { name, action: 'list', all: a.includes('-a'), remotes: a.includes('-r'), verbose: a.includes('-vv') };
+        }
         if (a.length <= 2 && a.every(plain)) return { name, action: 'create', branch: a[0], ref: a[1] || 'HEAD' };
         if (a[0] === '-m' && [2, 3].includes(a.length) && a.slice(1).every(plain)) return { name, action: 'rename', branch: a.length === 3 ? a[1] : null, target: a.at(-1) };
-        if (a.length === 2 && a[0] === '-d' && plain(a[1])) return { name, action: 'delete', branch: a[1] };
+        if (a.length === 2 && ['-d', '-D'].includes(a[0]) && plain(a[1])) return { name, action: 'delete', branch: a[1], force: a[0] === '-D' };
         return invalid();
       case 'switch': case 'checkout':
         if (name === 'checkout' && a.includes('--')) {
@@ -117,31 +154,63 @@
         }
         if (a[0] === '--detach' && (a.length === 1 || a.length === 2 && plain(a[1]))) return { name, ref: a[1] || 'HEAD', detach: true };
         if (a.length === 1 && (plain(a[0]) || a[0] === '-')) return { name, ref: a[0], create: false };
-        if (a.length === 2 && a[0] === (name === 'switch' ? '-c' : '-b') && plain(a[1])) return { name, ref: a[1], create: true };
+        if ([2, 3].includes(a.length) && a[0] === (name === 'switch' ? '-c' : '-b') && a.slice(1).every(plain)) {
+          return { name, ref: a[1], startPoint: a[2] || null, create: true };
+        }
         return invalid();
       case 'cherry-pick':
         if (a.length === 1 && ['--continue', '--abort', '--skip'].includes(a[0])) return { name, action: a[0].slice(2) };
         if (a.length && a.every(plain)) return { name, action: 'start', refs: a };
         return invalid();
-      case 'merge': case 'rebase': case 'revert':
+      case 'merge': {
+        if (a.length === 1 && ['--continue', '--abort'].includes(a[0])) return { name, action: a[0].slice(2) };
+        let mode = null, message = null, ref = null;
+        for (let i = 0; i < a.length; i++) {
+          if (['--no-ff', '--ff-only', '--squash'].includes(a[i]) && mode === null) mode = a[i];
+          else if (a[i] === '-m' && message === null && a[i + 1]?.trim()) message = a[++i];
+          else if (plain(a[i]) && ref === null) ref = a[i];
+          else invalid();
+        }
+        if (!ref || (message !== null && ['--squash', '--ff-only'].includes(mode))) invalid();
+        return { name, action: 'start', ref, noFF: mode === '--no-ff', ffOnly: mode === '--ff-only', squash: mode === '--squash', message };
+      }
+      case 'rebase': case 'revert':
         if (a.length === 1 && ['--continue', '--abort'].includes(a[0])) return { name, action: a[0].slice(2) };
         if (a.length === 1 && plain(a[0])) return { name, action: 'start', ref: a[0] };
-        if (name === 'merge' && a.length === 2 && a[0] === '--no-ff' && plain(a[1])) return { name, action: 'start', ref: a[1], noFF: true };
         return invalid();
       case 'reset': {
         const modes = a.filter(x => x.startsWith('-')), refs = a.filter(x => !x.startsWith('-'));
         if (modes.length > 1 || refs.length > 1 || modes.some(x => !['--soft', '--mixed', '--hard'].includes(x))) invalid();
         return { name, mode: (modes[0] || '--mixed').slice(2), ref: refs[0] || 'HEAD' };
       }
-      case 'fetch':
-        if (a.length > 1 || (a.length && a[0] !== 'origin')) invalid();
-        return { name };
-      case 'pull': case 'push': {
+      case 'fetch': {
+        let prune = false, remote = null;
+        for (const item of a) {
+          if (['--prune', '-p'].includes(item) && !prune) prune = true;
+          else if (item === 'origin' && !remote) remote = item;
+          else invalid();
+        }
+        return { name, prune };
+      }
+      case 'pull': {
         const options = a.filter(x => x.startsWith('-')), positional = a.filter(x => !x.startsWith('-'));
-        const allowed = name === 'pull' ? ['--rebase', '--no-rebase'] : ['-u'];
-        if (options.length > 1 || options.some(x => !allowed.includes(x)) || positional.length > 2 || (positional.length && positional[0] !== 'origin')) invalid();
-        if (options.includes('-u') && positional.length !== 2) invalid();
-        return { name, branch: positional[1], rebase: options.includes('--rebase'), setUpstream: options.includes('-u'), explicit: positional.length > 0 };
+        if (options.length > 1 || options.some(x => !['--rebase', '--no-rebase', '--ff-only'].includes(x)) || positional.length > 2 || (positional.length && positional[0] !== 'origin')) invalid();
+        return { name, branch: positional[1], rebase: options.includes('--rebase'), ffOnly: options.includes('--ff-only'), explicit: positional.length > 0 };
+      }
+      case 'push': {
+        let setUpstream = false, deleteRemote = false, forceWithLease = false;
+        const positional = [];
+        for (const item of a) {
+          if (['-u', '--set-upstream'].includes(item) && !setUpstream) setUpstream = true;
+          else if (['--delete', '-d'].includes(item) && !deleteRemote) deleteRemote = true;
+          else if (item === '--force-with-lease' && !forceWithLease) forceWithLease = true;
+          else if (plain(item)) positional.push(item);
+          else invalid();
+        }
+        if (positional.length > 2 || (positional.length && positional[0] !== 'origin')) invalid();
+        if (deleteRemote && (setUpstream || forceWithLease || positional.length !== 2)) invalid();
+        if (setUpstream && positional.length !== 2) invalid();
+        return { name, branch: positional[1], setUpstream, deleteRemote, forceWithLease, explicit: positional.length > 0 };
       }
       default: throw new Error('教学版尚未支持 ' + name + '。请查看「命令手册」，已支持的命令可连续组合练习。');
     }

@@ -235,7 +235,7 @@
           title: '协作者先推 → 本地并行修改 → pull 解决冲突再推送',
           expected: '双方均以独立提交演进，我的本地触发冲突并清除标记完成整合，最终本地 main、origin/main 与共享远程一致。',
           steps: [
-            edit('切换到“模拟协作者”，修改 hello.txt 第一行并保存（也可点击协作者区域下方按钮提交）。', collabGreeting, {
+            edit('切换到“模拟协作者”，修改 hello.txt 第一行并保存。', collabGreeting, {
               file: 'hello.txt',
               actor: 'remote'
             }),
@@ -542,7 +542,7 @@
         add(
           '已执行对应模式的 reset',
           this.resetEvidence?.mode === this.route && this.resetEvidence.target === target,
-          '先重置场景，再执行 git reset --' + this.route + ' HEAD~1。'
+          '先用“撤销命令”退回起点或重置场景，再执行 git reset --' + this.route + ' HEAD~1。'
         );
         add('main 与 HEAD 回到上一提交', state.head.branch === 'main' && id === target, '目标是本关初始提交的上一代。');
         add(
@@ -553,7 +553,7 @@
         add(
           this.route === 'hard' ? '工作区回到第二版' : '工作区保留第三版',
           same(state.work, this.route === 'hard' ? targetTree : initial) && !dirty && !state.pending,
-          '检查文件内容；切换模式前需要重置场景。'
+          '检查文件内容；切换模式前请先用“撤销命令”退回起点或重置场景。'
         );
       } else if (this.scene === 'remote') {
         const remote = state.remote.branches.main;
@@ -746,7 +746,7 @@
       this.routeBar = node('div', 'lesson-route-bar');
       this.routeBar.append(label, this.select);
 
-      this.notice = node('p', 'lesson-notice', '每个方案从本场景初始状态开始。命令逐条执行，点击只填入；不同方案请先重置场景再比较。');
+      this.notice = node('p', 'lesson-notice', '每个方案从本场景初始状态开始。命令逐条执行，点击只填入；不同方案请先用“撤销命令”退回起点或重置场景再比较。');
       this.steps = node('ol', 'lesson-steps');
       this.expected = node('p', 'lesson-expected');
       this.note = node('p', 'lesson-notice');

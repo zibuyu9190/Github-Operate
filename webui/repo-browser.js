@@ -195,6 +195,8 @@
       this.actor = 'local';
       this.model = new Model('local');
       this.models = new Map([[this.actor, this.model]]);
+      this.activeTab = 'code';
+      this.extensions = new Map();
 
       const make = (tag, className, text) => {
         const item = document.createElement(tag);
@@ -226,14 +228,27 @@
       this.actorBadge = make('span', 'repo-badge');
       identity.append(make('span', 'repo-symbol', '▣'), make('h2', '', 'Git Playground'), this.actorBadge);
       identity.querySelector('h2').id = 'repository-title';
-      const tab = make('div', 'repo-code-tab');
-      tab.append(make('strong', '', '〈〉代码'), make('span', '', '浏览已提交文件'));
+      this.codeTabBadge = make('div', 'repo-code-tab');
+      this.codeTabBadge.append(make('strong', '', '〈〉代码'), make('span', '', '浏览已提交文件'));
       const headerActions = make('div', 'repo-header-actions');
+      this.headerExtra = make('div', 'repo-header-extra');
+      this.headerExtra.hidden = true;
       this.count = make('span', 'repo-file-count');
       this.closeButton = this.button('关闭', () => this.dialog.close());
       this.closeButton.setAttribute('aria-label', '关闭仓库浏览');
-      headerActions.append(this.count, this.closeButton);
-      header.append(identity, tab, headerActions);
+      headerActions.append(this.headerExtra, this.count, this.closeButton);
+      header.append(identity, this.codeTabBadge, headerActions);
+
+      this.navBar = make('div', 'repo-platform-nav');
+      this.navBar.hidden = true;
+      this.navTabs = make('nav', 'repo-nav-tabs');
+      this.navTabs.setAttribute('aria-label', '代码仓库分区');
+      this.codeNavTab = this.button('〈〉 代码', () => this.selectTab('code'), 'repo-nav-tab');
+      this.codeNavTab.id = 'repo-tab-code';
+      this.codeNavTab.setAttribute('aria-pressed', 'true');
+      this.navTabs.append(this.codeNavTab);
+      this.navActions = make('div', 'repo-nav-actions');
+      this.navBar.append(this.navTabs, this.navActions);
 
       const toolbar = make('div', 'repo-toolbar');
       const controls = make('div', 'repo-controls');
@@ -267,6 +282,10 @@
       this.hint.id = 'repository-hint';
       toolbar.append(controls, this.breadcrumb, this.hint);
 
+      this.mrBanner = make('div', 'repo-mr-banner');
+      this.mrBanner.id = 'repo-mr-banner';
+      this.mrBanner.hidden = true;
+
       this.notice = make('p', 'repo-notice');
       this.notice.setAttribute('role', 'status');
       this.commit = make('div', 'repo-latest');
@@ -299,13 +318,18 @@
       this.side.append(this.commitDetails, this.readme);
       this.body = make('div', 'repo-body');
       this.body.append(this.main, this.side);
-      this.dialog.append(header, toolbar, this.notice, this.body);
+
+      this.codePanel = make('div', 'repo-code-panel');
+      this.codePanel.append(toolbar, this.mrBanner, this.notice, this.body);
+
+      this.dialog.append(header, this.navBar, this.codePanel);
       document.body.append(this.dialog);
 
       this.dialog.addEventListener('close', () => {
         // 原生 close 事件可能延迟到再次打开后才派发，此时保留新弹窗的滚动锁与焦点。
         if (this.dialog.open) return;
         document.body.classList.remove('repository-browser-open');
+        for (const ext of this.extensions.values()) ext.onClose?.();
         if (this.previousFocus?.isConnected) this.previousFocus.focus();
       });
       this.dialog.addEventListener('click', event => {
@@ -315,6 +339,74 @@
           this.dialog.close();
         }
       });
+    }
+
+    /** 挂载代码平台子页签（如合并请求），未挂载时仓库浏览保持原有独立轻量形态。 */
+    mountExtension({ id, tabId, label, panel, headerControl, navAction, onShow, onClose, renderBanner }) {
+      const tabButton = this.button(label, () => this.selectTab(id), 'repo-nav-tab');
+      tabButton.id = tabId;
+      tabButton.setAttribute('aria-pressed', 'false');
+      this.navTabs.append(tabButton);
+      panel.hidden = true;
+      this.dialog.append(panel);
+      if (headerControl) {
+        this.headerExtra.append(headerControl);
+        this.headerExtra.hidden = false;
+      }
+      if (navAction) {
+        navAction.hidden = true;
+        this.navActions.append(navAction);
+      }
+      this.extensions.set(id, { tabButton, panel, navAction, onShow, onClose, renderBanner });
+      this.codeTabBadge.hidden = true;
+      this.navBar.hidden = false;
+      this.dialog.classList.add('has-platform-tabs');
+      return { tabButton };
+    }
+
+    selectTab(id, focus = true) {
+      if (id !== 'code' && !this.extensions.has(id)) id = 'code';
+      this.activeTab = id;
+      const isCode = id === 'code';
+      this.codeNavTab.setAttribute('aria-pressed', String(isCode));
+      this.codePanel.hidden = !isCode;
+      this.count.hidden = !isCode;
+      for (const [key, ext] of this.extensions.entries()) {
+        const active = key === id;
+        ext.tabButton.setAttribute('aria-pressed', String(active));
+        ext.panel.hidden = !active;
+        if (ext.navAction) ext.navAction.hidden = !active;
+      }
+      if (this.dialog.open) {
+        if (isCode) this.render();
+        else this.extensions.get(id)?.onShow?.();
+        if (focus) (isCode ? this.codeNavTab : this.extensions.get(id).tabButton).focus({ preventScroll: true });
+      }
+    }
+
+    openBranch(source, branchName) {
+      const { state } = this.context();
+      this.model.selectSource(source, state);
+      const key = 'branch:' + branchName;
+      if (references(state, source).some(ref => ref.key === key)) {
+        this.model.selectReference(key, state);
+      }
+      this.model.file = null;
+      this.model.directory = '';
+      if (!this.dialog.open) this.open('code');
+      else this.selectTab('code');
+    }
+
+    refresh() {
+      if (!this.dialog.open) return;
+      if (this.activeTab === 'code') this.render();
+      else this.syncActorBadge();
+    }
+
+    syncActorBadge() {
+      const { actor } = this.context();
+      const { owner } = ACTORS[actor];
+      this.actorBadge.textContent = '虚拟仓库 · ' + (actor === 'local' ? '我的本地' : owner) + '视角';
     }
 
     /** 浏览状态按身份隔离；切换只读取该方快照，不执行同步或修改任何仓库。 */
@@ -333,17 +425,24 @@
       this.actor = 'local';
       this.model = new Model('local');
       this.models = new Map([[this.actor, this.model]]);
+      this.selectTab('code', false);
       if (this.dialog.open) this.render();
     }
 
-    open() {
-      if (this.dialog.open) return;
+    open(tab = this.activeTab) {
+      if (this.dialog.open) {
+        if (tab !== this.activeTab) this.selectTab(tab);
+        return;
+      }
       this.beforeOpen();
       this.previousFocus = document.activeElement;
-      this.render();
+      this.selectTab(tab, false);
+      if (this.activeTab === 'code') this.render();
+      else this.syncActorBadge();
       document.body.classList.add('repository-browser-open');
       this.dialog.showModal();
-      this.branchSelect.focus();
+      if (this.activeTab === 'code') this.branchSelect.focus();
+      else this.extensions.get(this.activeTab)?.onShow?.();
     }
 
     navigate(path) {
@@ -395,6 +494,15 @@
       this.hint.textContent = meanings[snapshot.source] + ' 此视图只读，切换查看不会切换 HEAD 或改动草稿。';
       this.notice.textContent = snapshot.notice;
       this.notice.hidden = !snapshot.notice;
+
+      this.mrBanner.replaceChildren();
+      this.mrBanner.hidden = true;
+      for (const ext of this.extensions.values()) {
+        if (ext.renderBanner && ext.renderBanner(this.mrBanner, snapshot)) {
+          this.mrBanner.hidden = false;
+          break;
+        }
+      }
 
       this.commit.replaceChildren();
       this.breadcrumb.replaceChildren();

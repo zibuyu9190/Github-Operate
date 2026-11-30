@@ -49,12 +49,8 @@ test('默认 main 与 dev 在三个身份中均为可直接切换的本地分支
     assert.equal(await page.locator('#graph [data-ref="local:dev"]').count(), 1);
     assert.equal(await page.locator('#graph [data-ref="tracking:dev"]').count(), 1);
     assert.equal(await page.locator('.terminal-entry').count(), 0);
-    if (actor !== 'local') {
-      assert.equal(await page.locator('#terminal-branch option[value="dev"]').textContent(), 'dev');
-      await page.locator('#terminal-branch').selectOption('dev');
-    } else {
-      await command(page, 'git switch dev');
-    }
+    assert.equal(await page.locator('#terminal-scope, #terminal-branch, .remote-editor-toolbar, .remote-editor-actions').count(), 0);
+    await command(page, 'git switch dev');
     assert.match(await page.locator('#head-label').textContent(), /dev/);
     assert.match(await page.locator('#repository-status').textContent(), /origin\/dev/);
     await command(page, 'git status');
@@ -194,18 +190,17 @@ test('协作者草稿与提交说明分别验证，推送后区分跟踪引用�
   assert.match(await editor.inputValue(), /本地草稿/);
   await page.locator('#terminal-remote').click();
   assert.match(await editor.inputValue(), /协作者草稿/);
-  await page.locator('#remote-stage-file').click();
-  const message = page.locator('#remote-message');
+  await command(page, 'git add hello.txt');
   for (const value of ['', '   ']) {
-    await message.fill(value);
-    await page.locator('#remote-submit').click();
-    assert.match(await page.locator('#file-message').textContent(), /请填写提交说明/);
-    assert.equal(await message.evaluate(input => input === document.activeElement), true);
+    await page.locator('#command').fill('git commit -m ' + JSON.stringify(value));
+    await page.locator('#command').press('Enter');
+    assert.match(await page.locator('#terminal .terminal-command-status').last().textContent(), /失败/);
   }
-  await message.fill('提交协作者草稿');
-  await page.locator('#remote-submit').click();
-  await page.locator('#remote-push').click();
-  assert.match(await page.locator('#remote-editor-base').textContent(), /共享远程分支 main/);
+  await command(page, 'git commit -m "提交协作者草稿"');
+  await command(page, 'git push');
+  await page.locator('#remote-sync summary').click();
+  const mainSync = page.locator('#remote-sync tr').filter({ has: page.getByRole('rowheader', { name: 'main', exact: true }) });
+  assert.deepEqual(await mainSync.locator('td').allTextContents(), ['C3', 'C3']);
   assert.match(await page.locator('#repository-status .repository-status-upstream').textContent(), /origin\/main/);
 });
 
@@ -258,7 +253,7 @@ test('合并负责人获取两人的分支、解决冲突并统一推送，三�
   await command(page, 'git merge origin/feature-cart');
   assert.equal(await page.locator('.file-marker-warning').count(), 1);
   await editor.fill('保留订单和购物车改动\n');
-  await page.locator('#remote-stage-file').click();
+  await command(page, 'git add hello.txt');
   await command(page, 'git merge --continue');
   assert.deepEqual(await tips(), ['C2', 'C2']);
   await command(page, 'git push');
@@ -300,27 +295,26 @@ test('合并负责人获取两人的分支、解决冲突并统一推送，三�
   assert.deepEqual(await tips(), ['C5', 'C2未同步']);
 });
 
-test('辅助身份下拉框隔离未获取分支，跟踪进度在 fetch 前后明确区分', async t => {
+test('辅助身份仓库隔离未获取分支，跟踪进度在 fetch 前后明确区分', async t => {
   const page = await open(t);
   const editor = page.locator('#file-editor');
   const input = page.locator('#command');
   const upstream = page.locator('#repository-status .repository-status-upstream');
-  const shared = page.locator('#remote-editor-base');
-  async function expectNoBranch(branch) {
-    for (const id of ['#terminal-branch', '#editor-remote-branch']) {
-      assert.equal(await page.locator(id).locator(`option[value="${branch}"]`).count(), 0);
-    }
+  const mainSync = page.locator('#remote-sync tr').filter({ has: page.getByRole('rowheader', { name: 'main', exact: true }) });
+  async function expectBranchList(present, absent) {
+    await command(page, 'git branch -a');
+    const output = await page.locator('#terminal .terminal-output').last().textContent();
+    for (const name of present) assert.ok(output.includes(name), output);
+    for (const name of absent) assert.ok(!output.includes(name), output);
   }
   await command(page, 'git branch private-local');
   await page.locator('#terminal-remote').click();
-  await expectNoBranch('private-local');
+  await expectBranchList([], ['private-local']);
   await command(page, 'git branch private-collaborator');
   await page.locator('#terminal-integrator').click();
-  await expectNoBranch('private-local');
-  await expectNoBranch('private-collaborator');
+  await expectBranchList([], ['private-local', 'private-collaborator']);
   await input.fill('git commit');
   assert.match(await page.locator('#command-assist-hint').textContent(), /合并负责人.*git push/);
-  assert.match(await page.locator('#remote-message').getAttribute('placeholder'), /合并冲突/);
 
   await page.locator('#terminal-local').click();
   await command(page, 'git push -u origin private-local');
@@ -329,20 +323,17 @@ test('辅助身份下拉框隔离未获取分支，跟踪进度在 fetch 前后�
   await command(page, 'git commit -m "更新 main"');
   await command(page, 'git push');
   await page.locator('#terminal-integrator').click();
-  await expectNoBranch('private-local');
+  await expectBranchList([], ['private-local']);
   assert.match(await upstream.textContent(), /落后 0 个提交/);
-  assert.match(await shared.textContent(), /共享远程有更新，请先 fetch/);
-  assert.doesNotMatch(await shared.textContent(), /落后|少 1 个提交/);
+  await page.locator('#remote-sync summary').click();
+  assert.deepEqual(await mainSync.locator('td').allTextContents(), ['C3', 'C2未同步']);
 
   await command(page, 'git fetch origin');
-  assert.equal(await page.locator('#terminal-branch option[value="private-local"]').count(), 1);
-  assert.equal(await page.locator('#editor-remote-branch option[value="private-local"]').count(), 1);
-  await expectNoBranch('private-collaborator');
+  await expectBranchList(['origin/private-local'], ['private-collaborator']);
   assert.match(await upstream.textContent(), /落后 1 个提交/);
-  assert.match(await shared.textContent(), /先把上游的改动合入当前分支/);
+  assert.deepEqual(await mainSync.locator('td').allTextContents(), ['C3', 'C3']);
   await command(page, 'git merge origin/main');
   assert.match(await upstream.textContent(), /落后 0 个提交/);
-  assert.match(await shared.textContent(), /与共享远程同步/);
 });
 
 test('共享远程初始为空时，首次推送为辅助身份建仓，后续更新各自获取', async t => {
@@ -372,7 +363,7 @@ test('共享远程初始为空时，首次推送为辅助身份建仓，后续�
   for (const button of await collaborators.all()) assert.equal(await button.isEnabled(), true);
   await command(page, 'git switch dev');
   await command(page, 'git push -u origin dev');
-  const devOption = page.locator('#terminal-branch option[value="dev"]');
+  const devOption = page.locator('#graph [data-ref="tracking:dev"]');
   await page.locator('#editor-integrator').click();
   assert.match(await page.locator('#head-label').textContent(), /合并负责人 · main/);
   assert.equal(await devOption.count(), 0);
@@ -438,7 +429,7 @@ test('撤销重置恢复协作者冲突，选择删除后仍可暂存并继续',
   await page.locator('#use-ours').click();
   assert.equal(await page.locator('#file-select').inputValue(), 'hello.txt');
   assert.equal(await warning.count(), 0);
-  await page.locator('#remote-stage-file').click();
+  await command(page, 'git add hello.txt');
   await command(page, 'git merge --continue');
   assert.equal(await page.locator('#file-select option[value="hello.txt"]').count(), 0);
 });
@@ -465,7 +456,6 @@ test('撤销重置恢复双方仓库、未保存草稿和命令历史', async t 
   await command(page, 'git push');
   const remoteSync = await page.locator('#remote-sync table').textContent();
   await editor.fill('协作者草稿\n');
-  await page.locator('#remote-message').fill('待填写完整的提交说明');
   await input.fill('remote draft');
 
   await page.locator('#replay').click();
@@ -482,7 +472,6 @@ test('撤销重置恢复双方仓库、未保存草稿和命令历史', async t 
   assert.match(await page.locator('#head-file').textContent(), /协作者提交/);
   assert.equal(await page.locator('#remote-sync table').textContent(), remoteSync);
   assert.equal(await editor.inputValue(), '协作者草稿\n');
-  assert.equal(await page.locator('#remote-message').inputValue(), '待填写完整的提交说明');
   assert.equal(await input.inputValue(), 'remote draft');
   assert.equal(await historyCopy.textContent(), '复制历史（3）');
   assert.doesNotMatch(await page.locator('#terminal').textContent(), /reset-work/);

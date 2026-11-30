@@ -1,12 +1,33 @@
 /* PR 是共享平台状态；仅平台合并更新远程，本地仓库仍须 fetch / pull。 */
 (function (root) {
   'use strict';
-  const { Simulator, ACTORS, hasConflictMarkers } = typeof module !== 'undefined' && module.exports
+  const { Simulator, ACTORS, hasConflictMarkers, edits } = typeof module !== 'undefined' && module.exports
     ? require('./simulator.js') : root.GitSimulator;
   const clone = value => JSON.parse(JSON.stringify(value));
   const own = (map, key) => Object.hasOwn(map, key);
   const textAt = (tree, path) => tree && own(tree, path) ? tree[path] : undefined;
   const same = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every(path => textAt(a, path) === textAt(b, path));
+  const lineStats = (baseline, source, files) => {
+    let added = 0, removed = 0;
+    for (const path of files) {
+      for (const change of edits(textAt(baseline, path), textAt(source, path))) {
+        removed += change.end - change.start;
+        added += change.lines.length;
+      }
+    }
+    return { added, removed };
+  };
+  const normalizeReviewers = (value, author) => {
+    if (value === undefined) return [];
+    if (!Array.isArray(value)) throw new Error('审核人列表格式无效。');
+    const result = [];
+    for (const actor of value) {
+      if (typeof actor !== 'string' || !own(ACTORS, actor)) throw new Error('审核人身份无效。');
+      if (actor === author) throw new Error('不能将发起人自己指派为审核人。');
+      if (!result.includes(actor)) result.push(actor);
+    }
+    return result;
+  };
 
   function text(value, label, maximum, required = true) {
     if (typeof value !== 'string' || value.length > maximum || (required && !value.trim())) {
@@ -71,7 +92,7 @@
     /** PR 差异采用共同祖先到来源分支；预合并使用目标的最新远程快照，始终只读。 */
     inspect(request) {
       const repository = this.repository(), objects = this.sim.state.remote.commits;
-      const result = { request, reasons: [], commits: [], files: [], mergeBase: null, tree: null, conflict: null };
+      const result = { request, reasons: [], commits: [], files: [], added: 0, removed: 0, mergeBase: null, tree: null, conflict: null };
       if (!request.head || !request.base || !objects[request.head] || !objects[request.base]) {
         result.reasons.push('来源或目标远程分支不存在。');
         return result;
@@ -82,6 +103,7 @@
         const baseHistory = repository.ancestors(request.base);
         result.commits = [...repository.ancestors(request.head)].filter(id => !baseHistory.has(id)).map(id => objects[id]).sort((a, b) => a.order - b.order);
         result.files = [...new Set([...Object.keys(baseline), ...Object.keys(source)])].filter(path => textAt(baseline, path) !== textAt(source, path)).sort();
+        Object.assign(result, lineStats(baseline, source, result.files));
         const merged = repository.mergeTrees(baseline, objects[request.base].tree, source, request.source);
         result.tree = merged.tree;
         if (Object.keys(merged.conflicts).length) result.conflict = '存在合并冲突：' + Object.keys(merged.conflicts).join('、');
@@ -91,9 +113,29 @@
       return result;
     }
 
+    /** 发起页实时预览只读比较远程分支，不修改任何状态或消耗提交编号。 */
+    preview(source, target) {
+      const { branches } = this.sim.state.remote;
+      if (typeof source !== 'string' || typeof target !== 'string' || !own(branches, source) || !own(branches, target) || source === target) {
+        return { ok: false, error: '请选择两个不同且已推送到远程的分支。', commits: [], files: [], added: 0, removed: 0, mergeBase: null, conflict: null, behind: false };
+      }
+      const head = branches[source], base = branches[target];
+      if (this.repository().isAncestor(head, base)) {
+        return { ok: false, error: '来源没有尚未合入目标的提交。', head, base, commits: [], files: [], added: 0, removed: 0, mergeBase: null, conflict: null, behind: false };
+      }
+      const duplicate = this.data.requests.find(item => item.status === 'open' && item.source === source && item.target === target);
+      const view = this.inspect({ source, target, head, base });
+      const behind = !this.repository().isAncestor(base, head);
+      return {
+        ok: !duplicate && Boolean(view.mergeBase),
+        error: duplicate ? '相同来源与目标已有开放合并请求 #' + duplicate.id + '，请直接更新原请求。' : view.reasons[0] || (!view.mergeBase ? view.conflict : ''),
+        source, target, head, base, behind, ...view
+      };
+    }
+
     /** 阻止作者自批；旧批准不计数，要求修改持续有效，须由同一审核人重新批准解除。 */
-    eligibility(request, actor, strategy = 'merge') {
-      const view = this.inspect(request), reasons = [...view.reasons];
+    eligibility(request, actor, strategy = 'merge', inspected = null) {
+      const view = inspected || this.inspect(request), reasons = [...view.reasons];
       if (request.status !== 'open') reasons.push('PR 已关闭或已合并。');
       if (request.draft) reasons.push('草稿 PR 尚未准备好审核。');
       if (!view.commits.length) reasons.push('来源没有尚未合入目标的提交。');
@@ -123,7 +165,7 @@
     execute(actor, action, payload = {}) {
       const before = this.sim.snapshot();
       try {
-        if (!own(ACTORS, actor)) throw new Error('无效身份。');
+        if (typeof actor !== 'string' || !own(ACTORS, actor)) throw new Error('无效身份。');
         this.sync();
         const output = this.dispatch(actor, action, payload);
         const requestId = action === 'protection' ? undefined : action === 'create' ? this.data.requests.at(-1).id : Number(payload.id);
@@ -174,11 +216,14 @@
       if (['checks', 'check-result'].includes(action) && actor !== 'integrator') {
         throw new Error('只有合并负责人可以运行模拟检查和记录结果。');
       }
-      if (action === 'edit' || action === 'draft' || action === 'close') {
+      if (action === 'edit' || action === 'draft' || action === 'close' || action === 'reviewers') {
         if (actor !== request.author && actor !== 'integrator') throw new Error('只有作者或合并负责人可以修改 PR 状态。');
         if (action === 'edit') {
           request.title = text(payload.title, '标题', 160); request.body = text(payload.body ?? '', '说明', 4000, false);
           this.event(request, actor, '更新 PR 标题和说明。');
+        } else if (action === 'reviewers') {
+          request.reviewers = normalizeReviewers(payload.reviewers, request.author);
+          this.event(request, actor, '更新审核人：' + (request.reviewers.length ? request.reviewers.map(item => ACTORS[item].button).join('、') : '未指定') + '。');
         } else if (action === 'draft') {
           request.draft = Boolean(payload.draft); this.event(request, actor, request.draft ? '转为草稿。' : '标记为准备好审核。');
         } else {
@@ -223,20 +268,25 @@
         this.event(request, actor, '检查 #' + check.token + ' 模拟业务测试' + (check.business === 'success' ? '通过' : '失败') + '（未运行真实构建或 CI）。' + check.report);
         return '已记录模拟测试结果，不代表真实构建或业务测试通过。';
       }
-      if (action === 'merge') return this.merge(request, actor, payload.strategy || 'merge');
+      if (action === 'merge') return this.merge(request, actor, payload.strategy || 'merge', Boolean(payload.deleteSource));
       throw new Error('未知平台操作。');
     }
 
     create(actor, payload) {
       const title = text(payload.title, '标题', 160), body = text(payload.body || '', '说明', 4000, false);
       const { branches } = this.sim.state.remote, { source, target } = payload;
-      if (!own(branches, source) || !own(branches, target) || source === target) throw new Error('请选择两个不同且已推送到远程的分支。');
+      if (typeof source !== 'string' || typeof target !== 'string' || !own(branches, source) || !own(branches, target) || source === target) throw new Error('请选择两个不同且已推送到远程的分支。');
       if (this.repository().isAncestor(branches[source], branches[target])) throw new Error('来源没有尚未合入目标的提交。');
       this.repository().mergeBase(branches[source], branches[target]);
       if (this.data.requests.some(request => request.status === 'open' && request.source === source && request.target === target)) throw new Error('相同来源与目标已有开放 PR，请更新原 PR。');
-      const request = { id: this.data.nextId++, title, body, source, target, author: actor, draft: Boolean(payload.draft),
-        status: 'open', head: branches[source], base: branches[target], lastBase: branches[target], reviews: [], comments: [], checks: null, timeline: [], merged: null };
-      this.data.requests.push(request); this.event(request, actor, '创建' + (request.draft ? '草稿 ' : '') + 'PR。');
+      const reviewers = normalizeReviewers(payload.reviewers, actor);
+      const deleteSource = Boolean(payload.deleteSource) && !['main', 'dev'].includes(source);
+      const squash = Boolean(payload.squash);
+      const request = { id: this.data.nextId++, title, body, source, target, author: actor, reviewers, deleteSource, squash,
+        draft: Boolean(payload.draft), status: 'open', head: branches[source], base: branches[target], lastBase: branches[target],
+        reviews: [], comments: [], checks: null, timeline: [], merged: null };
+      this.data.requests.push(request);
+      this.event(request, actor, '创建' + (request.draft ? '草稿 ' : '') + 'PR。' + (reviewers.length ? '指派审核人：' + reviewers.map(item => ACTORS[item].button).join('、') + '。' : ''));
       return '已创建 PR #' + request.id + '：' + source + ' → ' + target;
     }
 
@@ -278,7 +328,7 @@
     }
 
     /** 平台原子合并仅移动远程目标；重新核验最新版本与门禁，不复用旧的“可合并”按钮结果。 */
-    merge(request, actor, strategy) {
+    merge(request, actor, strategy, deleteSource = false) {
       if (actor !== 'integrator') throw new Error('只有合并负责人可以执行平台合并。');
       const view = this.eligibility(request, actor, strategy);
       if (!view.canMerge) throw new Error('暂不能合并：' + view.reasons.join('；'));
@@ -303,7 +353,17 @@
       request.status = 'merged'; request.merged = { id, actor, strategy };
       this.event(request, actor, '通过 ' + strategy + ' 合并至 ' + request.target + ' · ' + id + '。本地仓库尚未同步。');
       this.sync();
-      return 'PR #' + request.id + ' 已合并到远程 ' + request.target + '：' + id + '。请各身份 fetch 后同步本地分支。';
+      let cleaned = '';
+      if (deleteSource && !['main', 'dev'].includes(request.source)) {
+        const branches = this.sim.state.remote.branches;
+        const inUse = this.data.requests.some(item => item.status === 'open' && [item.source, item.target].includes(request.source));
+        if (!inUse && own(branches, request.source) && branches[request.source] === request.head) {
+          delete branches[request.source];
+          this.event(request, actor, '合并后自动删除远程来源分支 ' + request.source + '，各本地分支仍保留。');
+          cleaned = '已自动删除远程 ' + request.source + '。';
+        }
+      }
+      return 'PR #' + request.id + ' 已合并到远程 ' + request.target + '：' + id + '。' + cleaned + '请各身份 fetch 后同步本地分支。';
     }
   }
 

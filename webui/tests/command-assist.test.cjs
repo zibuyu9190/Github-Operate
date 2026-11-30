@@ -24,6 +24,11 @@ test('分支保护按实际推送目标约束推荐，负责人不再被引导�
     sim.state.upstreams['feature-order'] = 'dev';
     rows = recommend({ ...context(sim), mode });
     assert.ok(!rows.some(item => item.command.startsWith('git push')));
+    // 已有 feature 分支且目标受保护时，不能再把已存在的 git switch -c feature 追加为兜底推荐。
+    run(sim, 'git branch feature');
+    rows = recommend({ ...context(sim), mode });
+    assert.ok(rows.some(item => item.command === 'git switch -c feature-2'));
+    assert.ok(!rows.some(item => item.command === 'git switch -c feature'));
   }
 });
 
@@ -42,8 +47,10 @@ test('只补全支持的选项，不重复 log 选项或 reset 模式', () => {
   const sim = new Simulator('reset');
   assert.deepEqual(suggestions(sim, 'git log --oneline --').map(x => x.label), ['--graph', '--all']);
   assert.equal(suggestions(sim, 'git diff --ca')[0].value, 'git diff --cached ');
+  assert.equal(suggestions(sim, 'git diff --st')[0].value, 'git diff --staged ');
   assert.ok(!suggestions(sim, 'git reset --soft --').length);
-  assert.deepEqual(suggestions(sim, 'git fetch --'), []);
+  assert.deepEqual(suggestions(sim, 'git fetch --').map(x => x.label), ['--prune']);
+  assert.deepEqual(suggestions(sim, 'git remote --'), []);
   assert.match(suggestions(sim, 'git reset --ha')[0].description, /覆盖/);
   assert.match(usage('git reset '), /--soft/);
 });

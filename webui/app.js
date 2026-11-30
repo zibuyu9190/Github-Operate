@@ -79,6 +79,7 @@
   const prPlatform = prReady ? new GitPullRequests.Platform(sim) : null;
   const prView = prReady ? new GitPullRequestView.View({
     platform: prPlatform,
+    host: repositoryBrowser,
     readActor: () => editorMode,
     readBranch: () => graphState().head.branch,
     switchActor: switchEditorMode,
@@ -90,7 +91,7 @@
     readUndo: () => {
       const last = commandUndos.at(-1);
       return last ? '下一步撤销：' + roles[last.actor].button + ' · ' + last.command +
-        (last.snapshot.prView?.open ? '' : '；撤销后将关闭 PR 窗口。') : '暂无可撤销的操作';
+        (last.snapshot.prView?.open ? '' : '；撤销后将关闭仓库窗口。') : '暂无可撤销的操作';
     }
   }) : null;
   if (!prReady) {
@@ -141,100 +142,34 @@
   terminalModes.setAttribute('role', 'group');
   terminalModes.setAttribute('aria-label', '选择命令执行身份');
   const terminalRoleButtons = addRoleButtons(terminalModes, 'terminal');
-
-  const terminalBranchLabel = node('label', 'terminal-branch');
-  const terminalBranchCaption = node('span');
-  const terminalBranch = node('select');
-  terminalBranch.id = 'terminal-branch';
-  terminalBranchLabel.htmlFor = terminalBranch.id;
-  terminalBranch.addEventListener('change', () => selectRemoteBranch(terminalBranch.value));
-  terminalBranchLabel.append(terminalBranchCaption, terminalBranch);
-
-  const terminalScope = node('p', 'terminal-scope');
-  terminalScope.id = 'terminal-scope';
-  terminalScope.setAttribute('role', 'status');
-  terminalContext.append(terminalModes, terminalBranchLabel, terminalScope);
+  terminalContext.append(terminalModes);
   $('terminal').before(terminalContext);
 
   const commandUndoBar = node('div', 'command-undo');
+  const commandUndoActions = node('div', 'command-undo-actions');
   const commandUndoButton = node('button', '', '撤销命令');
   commandUndoButton.id = 'undo-command';
   commandUndoButton.type = 'button';
   commandUndoButton.disabled = true;
   commandUndoButton.title = '恢复上一条命令执行前的完整练习，包括所有身份和共享远程';
-  commandUndoButton.setAttribute('aria-describedby', 'command-undo-info command-undo-hint');
-  const commandUndoInfo = node('p');
-  commandUndoInfo.id = 'command-undo-info';
-  const commandUndoHint = node('p', 'command-undo-hint', '练习专用 · 最近 100 条命令 · 所有身份按执行顺序撤销，包含查看和失败命令');
-  commandUndoHint.id = 'command-undo-hint';
-  const commandUndoStatus = node('span', 'sr-only');
-  commandUndoStatus.setAttribute('role', 'status');
-  commandUndoBar.append(commandUndoButton, commandUndoInfo, commandUndoHint, commandUndoStatus);
-  terminalContext.append(commandUndoBar);
-  commandUndoButton.addEventListener('click', undoCommand);
-
-  const historyCopy = new GitTerminalHistory.View(terminalContext, commandHistory, () => ({
+  const historyCopy = new GitTerminalHistory.View(commandUndoActions, commandHistory, () => ({
     actor: editorMode,
     scene: SCENES[sim.scene].title
   }));
+  commandUndoActions.append(commandUndoButton);
+  const commandUndoStatus = node('span', 'sr-only');
+  commandUndoStatus.setAttribute('role', 'status');
+  commandUndoBar.append(commandUndoActions, commandUndoStatus);
+  terminalContext.append(commandUndoBar);
+  commandUndoButton.addEventListener('click', undoCommand);
   $('terminal').closest('.command-panel').classList.add('has-terminal-context');
-  $('command').setAttribute('aria-describedby', $('command').getAttribute('aria-describedby') + ' terminal-scope');
 
-  // 文件区身份切换、协作者工具栏及提交按钮区
+  // 文件区身份切换
   const modeBar = node('div', 'editor-mode-bar');
   modeBar.setAttribute('role', 'group');
   modeBar.setAttribute('aria-label', '选择文件编辑身份');
   const editorRoleButtons = addRoleButtons(modeBar, 'editor', 'button quiet small');
   $('new-file-form').before(modeBar);
-
-  const remoteToolbar = node('div', 'remote-editor-toolbar');
-  const remoteBranchLabel = node('label', '', '协作者本地分支');
-  remoteBranchLabel.htmlFor = 'editor-remote-branch';
-  const remoteBranchSelect = node('select');
-  remoteBranchSelect.id = 'editor-remote-branch';
-  remoteBranchSelect.addEventListener('change', () => selectRemoteBranch(remoteBranchSelect.value));
-  const reloadRemote = node('button', 'button quiet small', '获取远程（fetch）');
-  reloadRemote.type = 'button';
-  reloadRemote.title = '获取远程最新历史和 origin/* 引用，保留当前身份的本地分支与文件';
-  reloadRemote.addEventListener('click', () => runRemoteAction('git fetch origin'));
-  const remoteBase = node('p', 'remote-editor-base');
-  remoteBase.id = 'remote-editor-base';
-  remoteBase.setAttribute('role', 'status');
-  remoteToolbar.append(remoteBranchLabel, remoteBranchSelect, reloadRemote, remoteBase);
-  modeBar.after(remoteToolbar);
-
-  const remoteActions = node('div', 'remote-editor-actions');
-  const remoteMessageLabel = node('label', '', '协作者提交说明');
-  remoteMessageLabel.htmlFor = 'remote-message';
-  const remoteMessage = node('input');
-  remoteMessage.id = 'remote-message';
-  remoteMessage.maxLength = 200;
-  remoteMessage.placeholder = '例如：调整 dev 分支的问候语';
-  remoteMessage.addEventListener('input', () => {
-    const session = remoteSession();
-    if (session) session.message = remoteMessage.value;
-  });
-  const stageRemoteFile = node('button', 'button quiet small', '暂存当前文件');
-  const stageRemoteAll = node('button', 'button quiet small', '暂存全部');
-  const submitRemote = node('button', 'button primary small', '提交（commit）');
-  const pushRemote = node('button', 'button primary small', '推送（push）');
-  stageRemoteFile.type = stageRemoteAll.type = submitRemote.type = pushRemote.type = 'button';
-  stageRemoteFile.id = 'remote-stage-file';
-  stageRemoteAll.id = 'remote-stage-all';
-  submitRemote.id = 'remote-submit';
-  pushRemote.id = 'remote-push';
-  stageRemoteFile.addEventListener('click', () => stageRemote(false));
-  stageRemoteAll.addEventListener('click', () => stageRemote(true));
-  submitRemote.addEventListener('click', commitRemoteEditor);
-  pushRemote.addEventListener('click', () => {
-    const workspace = remoteSession()?.workspace;
-    if (workspace?.branch) {
-      runRemoteAction(workspace.upstreams[workspace.branch] ? 'git push' : 'git push -u origin ' + JSON.stringify(workspace.branch));
-    }
-  });
-  const remoteCommandHint = node('p', 'remote-command-hint');
-  remoteActions.append(remoteMessageLabel, remoteMessage, stageRemoteFile, stageRemoteAll, submitRemote, pushRemote, remoteCommandHint);
-  $('file-message').before(remoteActions);
 
   /** 共享远程首次有分支时初始化各辅助仓库。已初始化的仓库由各身份自行 fetch。 */
   function initializeRemoteSessions() {
@@ -248,8 +183,7 @@
         workspace,
         selectedFile: Object.hasOwn(workspace.work, 'hello.txt') ? 'hello.txt' : Object.keys(workspace.work)[0] || '',
         dirty: false,
-        buffer: '',
-        message: ''
+        buffer: ''
       });
     }
   }
@@ -271,14 +205,6 @@
   function syncZoomButtons() {
     $('zoom-out').disabled = !graph.canZoomOut;
     $('zoom-in').disabled = !graph.canZoomIn;
-  }
-
-  function selectRemoteBranch(branch) {
-    if (branch && branch !== remoteSession()?.workspace.branch) {
-      runRemoteAction('git switch ' + JSON.stringify(branch));
-    } else {
-      render();
-    }
   }
 
   function captureTerminalSession() {
@@ -332,15 +258,9 @@
   /** 明示命令目标，编辑区与终端使用同一个身份，避免对另一方的文件执行命令。 */
   function renderTerminalContext() {
     const remote = editorMode !== 'local';
-    const role = roles[editorMode];
     updateRoleButtons(terminalRoleButtons);
     terminalContext.classList.toggle('is-remote', remote);
     terminalContext.classList.toggle('is-integrator', editorMode === 'integrator');
-    terminalBranchLabel.hidden = !remote;
-    terminalBranchCaption.textContent = role.owner + '分支';
-    const branch = remote ? remoteBranch : sim.state.head.branch;
-    const hint = editorMode === 'integrator' ? '合并前确认当前分支是接收改动的目标。' : 'commit 后需 push 才会更新虚拟远程。';
-    terminalScope.textContent = '当前操作：' + role.terminal + ' · ' + (branch || '分离 HEAD') + '。' + hint;
     $('command').placeholder = editorMode === 'integrator' ? '输入合并命令，如 git fetch origin' : '输入 Git 命令，如 git status';
     historyCopy.update();
     renderCommandUndo();
@@ -360,47 +280,6 @@
       message(error.message, true);
       return false;
     }
-  }
-
-  function stageRemote(all) {
-    const session = remoteSession();
-    if (session) runRemoteAction('git add ' + (all ? '.' : JSON.stringify(session.selectedFile)));
-  }
-
-  function commitRemoteEditor() {
-    const session = remoteSession();
-    if (!session) return;
-    if (!session.message.trim()) {
-      message('请填写提交说明。', true);
-      remoteMessage.focus();
-      return;
-    }
-    runRemoteAction('git commit -m ' + JSON.stringify(session.message));
-  }
-
-  /** 按钮与命令行复用相同执行入口，避免按钮提交和终端提交出现不同语义。 */
-  function runRemoteAction(command) {
-    const session = remoteSession();
-    if (!session) return;
-    const snapshot = capturePractice();
-    if (session.dirty && !saveRemoteEditor(true)) return;
-    const branch = session.workspace.branch;
-    cancelReplay();
-    const result = session.workspace.execute(sim, command);
-    prPlatform?.sync();
-    const changed = Boolean(result.ok || result.fetchCompleted);
-    lesson.record(result);
-    terminalEntry(command, result.output, result, editorMode, branch);
-    recordCommandUndo(snapshot, command);
-    if (result.ok && result.command.name === 'commit') session.message = '';
-    if (result.ok && result.conflict) session.selectedFile = session.workspace.pending.unresolved[0];
-    render(changed);
-    updateExplanation(result, command);
-    if (changed) {
-      replayController.setResult(result);
-      if (result.commitId) showCommit(session.workspace.commits[result.commitId], false);
-    }
-    message(result.ok ? result.explanation : result.output, !result.ok);
   }
 
   /** 草稿也参与下一步推荐，但读取建议本身不会保存文件或改变虚拟仓库。 */
@@ -542,11 +421,15 @@
   }
 
   /** 快照消费后才重新成为活动对象；恢复原型，让验收和各辅助仓库继续使用原有方法。 */
-  function restorePractice(snapshot) {
+  function restorePractice(snapshot, preserveRoute = false) {
+    const currentRoute = preserveRoute && lesson.scene === snapshot.lesson.scene ? lesson.route : null;
     replayController.reset();
     sim.state = snapshot.state;
     ({ lesson, editorMode, selectedFile, selectedCommit, dirty, localBuffer, remoteSessions, commandSessions } = snapshot);
     Object.setPrototypeOf(lesson, GitLessons.Practice.prototype);
+    if (currentRoute && GitLessons.LESSONS[lesson.scene].routes.some(item => item.id === currentRoute)) {
+      lesson.route = currentRoute;
+    }
     for (const session of remoteSessions.values()) Object.setPrototypeOf(session.workspace, RemoteWorkspace.prototype);
     if (editorMode === 'local') $('file-editor').value = localBuffer;
     $('commit-detail').open = snapshot.commitOpen;
@@ -586,10 +469,6 @@
   function renderCommandUndo() {
     const last = commandUndos.at(-1);
     commandUndoButton.disabled = !last;
-    commandUndoInfo.textContent = last
-      ? '下一步撤销：' + roles[last.actor].button + ' · ' + last.command + '（剩余 ' + commandUndos.length + ' 步）'
-      : '暂无可撤销的命令';
-    commandUndoInfo.title = commandUndoInfo.textContent;
   }
 
   /** 所有执行入口共用全局时间顺序，才能一并恢复 push、fetch 与跨身份共享的提交编号。 */
@@ -602,10 +481,15 @@
   function undoCommand() {
     const entry = commandUndos.pop();
     if (!entry) return;
-    restorePractice(entry.snapshot);
+    restorePractice(entry.snapshot, true);
     commandUndoStatus.textContent = '已撤销' + roles[entry.actor].button + '的 ' + entry.command + '，恢复执行前的练习。';
     if (prView?.announceUndo(commandUndoStatus.textContent)) return;
-    $('command').focus({ preventScroll: true });
+    if (!commandUndos.length) {
+      const input = $('command');
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(input.value.length, input.value.length);
+      assistant.refresh(false);
+    }
   }
 
   /** 重置另存当前命令撤销栈；恢复重置时可继续撤销原来那一轮的命令。 */
@@ -679,6 +563,7 @@
   function render(animate = false) {
     initializeRemoteSessions();
     prView?.update();
+    repositoryBrowser.refresh();
     renderRemote();
     const state = graphState();
     const prefix = editorMode === 'local' ? '' : roles[editorMode].owner + ' · ';
@@ -693,27 +578,7 @@
   }
 
   function renderRemote() {
-    const session = remoteSession();
-    const workspace = session?.workspace;
-    const branches = workspace ? [...new Set([...Object.keys(workspace.branches), ...Object.keys(workspace.tracking)])].sort() : [];
-    remoteBranch = workspace?.branch || null;
-    const options = branches.map(branch => {
-      const option = node('option', '', branch + (Object.hasOwn(workspace.branches, branch) ? '' : '（跟踪 origin/' + branch + '）'));
-      option.value = branch;
-      return option;
-    });
-    if (!remoteBranch) {
-      const option = node('option', '', workspace ? '分离 HEAD · ' + workspace.baseId : '暂无远程分支');
-      option.value = '';
-      option.disabled = true;
-      options.unshift(option);
-    }
-    terminalBranch.replaceChildren(...options);
-    terminalBranch.value = remoteBranch || '';
-    terminalBranch.disabled = !branches.length;
-    remoteBranchSelect.replaceChildren(...options.map(option => option.cloneNode(true)));
-    remoteBranchSelect.value = remoteBranch || '';
-    remoteBranchSelect.disabled = !branches.length;
+    remoteBranch = remoteSession()?.workspace.branch || null;
     remoteSync.update(graphState(), editorMode);
   }
 
@@ -757,8 +622,6 @@
     updateRoleButtons(editorRoleButtons);
     filePanel.classList.toggle('editing-remote', remote);
     filePanel.classList.toggle('editing-integrator', editorMode === 'integrator');
-    remoteToolbar.hidden = !remote;
-    remoteActions.hidden = !remote;
     $('files-title').replaceChildren(
       node('span', 'section-dot green'),
       document.createTextNode('文件与三个区域 · ' + button)
@@ -783,18 +646,8 @@
     if (!session) {
       $('file-editor').value = '';
       $('file-editor').disabled = true;
-      submitRemote.disabled = pushRemote.disabled = reloadRemote.disabled = true;
-      remoteBase.textContent = '暂无远程分支，请先切回本地 push。';
       return;
     }
-    remoteBranchLabel.textContent = owner + '本地分支';
-    remoteMessageLabel.textContent = owner + '提交说明';
-    remoteMessage.placeholder = editorMode === 'integrator'
-      ? '例如：解决订单和购物车的合并冲突'
-      : '例如：调整 dev 分支的问候语';
-    remoteCommandHint.textContent = editorMode === 'integrator'
-      ? '合并遇到冲突时，在此编辑冲突文件并暂存，再在终端执行 git merge --continue。'
-      : '编辑 → add 暂存 → commit 保存到协作者本地 → push 发布到共享远程。';
 
     const workspace = session.workspace;
     const files = workspace.fileStatus();
@@ -826,38 +679,6 @@
     $('editor-status').textContent = session.dirty ? owner + '草稿 · 执行命令时自动保存' : '编辑后保存到' + owner + '工作区';
 
     const context = workspace.commandContext(sim);
-    const pending = workspace.pending;
-    const protectedPush = context.state.pullRequests?.protected && ['main', 'dev'].includes(context.upstream || remoteBranch);
-    // 领先和落后数量只在仓库状态栏按本地 origin/* 显示。此处提示尚未获取的共享远程更新。
-    const needsFetch = Boolean(context.upstream && context.actual !== workspace.tracking[context.upstream]);
-    let guidance;
-    if (pending?.type === 'stash') guidance = 'stash 恢复冲突：编辑后 add，记录仍保留。';
-    else if (pending) guidance = '正在 ' + pending.type + '：解决冲突并暂存后执行 ' + pending.type + ' --continue，也可 --abort。';
-    else if (!remoteBranch) guidance = '可用 switch -c 新分支保存提交。';
-    else if (protectedPush) guidance = '目标分支受保护，请在功能分支提交并推送，再通过 PR 审核合入。';
-    else if (!context.upstream) guidance = '未设置上游，可以推送并关联当前分支。';
-    else if (needsFetch) guidance = '共享远程有更新，请先 fetch。';
-    else if (context.behind) guidance = '请先把上游的改动合入当前分支。';
-    else if (context.ahead) guidance = '有尚未发布的提交，点击“推送”发布。';
-    else guidance = '与共享远程同步。';
-    remoteBase.textContent =
-      terminal + ' · ' +
-      (remoteBranch || '分离 HEAD') +
-      ' · ' +
-      workspace.baseId +
-      ' ｜' +
-      (context.actual
-        ? '共享远程分支 ' + (context.upstream || remoteBranch) + ' · ' + context.actual
-        : '当前分支尚未发布') + '。' + guidance;
-    remoteBase.classList.toggle('error', Boolean(needsFetch || context.behind || pending));
-    stageRemoteFile.disabled = !path;
-    stageRemoteAll.disabled = !files.length;
-    submitRemote.disabled = Boolean(pending) || !files.some(file => file.staged);
-    pushRemote.disabled = Boolean(protectedPush) || Boolean(pending) || !remoteBranch || (Boolean(context.upstream) && !context.ahead);
-    pushRemote.textContent = protectedPush ? '目标受保护 · 请通过 PR 合入' : context.upstream ? '推送到远程 ' + context.upstream : '推送并关联 ' + (remoteBranch || '分支');
-    if (protectedPush) remoteCommandHint.textContent = guidance;
-    reloadRemote.disabled = Boolean(pending);
-    remoteMessage.value = session.message;
     renderConflict(context.state, path);
     renderRecommendations();
     renderLesson();
@@ -906,7 +727,7 @@
     renderFileState(selectedFile, state, dirty);
 
     renderConflict(sim.state, selectedFile);
-    renderCode($('work-diff'), work, index, true);
+    renderCode($('work-diff'), dirty && selectedFile ? localEditorText() : work, index, true);
     renderRecommendations();
     renderLesson();
   }
@@ -932,7 +753,9 @@
       $('conflict-tip').textContent =
         op.type === 'stash'
           ? '编辑工作区 → 保存 → git add；全部解决后即可正常提交，stash 记录仍保留'
-          : '编辑工作区 → 保存 → git add → git ' + op.type + ' --continue';
+          : op.type === 'squash'
+            ? '编辑工作区 → 保存 → git add；全部解决后执行 git commit -m "说明" 完成压缩提交'
+            : '编辑工作区 → 保存 → git add → git ' + op.type + ' --continue';
       $('ours-label').textContent = op.type === 'rebase' ? '当前版本 · 新基点上的历史' : '当前版本 · HEAD';
       $('theirs-label').textContent =
         ['rebase', 'cherry-pick'].includes(op.type)
@@ -983,14 +806,16 @@
       );
     }
     if (result.ok && owner && result.command?.name === 'push') {
-      [owner + '本地提交', '→', '共享远程分支 ' + result.branch, '· 其他身份需 fetch 更新跟踪引用'].forEach((text, i) =>
-        $('flow').append(node('span', i === 2 ? 'flow-active' : '', text))
-      );
+      const labels = result.command.deleteRemote
+        ? [owner + '删除请求', '→', '共享远程分支 ' + result.branch + ' 已删除', '· 其他身份需 fetch --prune 清理跟踪引用']
+        : [owner + '本地提交', '→', '共享远程分支 ' + result.branch, '· 其他身份需 fetch 更新跟踪引用'];
+      labels.forEach((text, i) => $('flow').append(node('span', i === 2 ? 'flow-active' : '', text)));
     }
     if (result.ok && result.command?.name === 'restore') {
+      const source = result.command.source || (result.command.staged ? 'HEAD' : '暂存区');
       const labels = result.command.staged
-        ? ['HEAD', '→', '暂存区', '· 工作区保留']
-        : ['暂存区', '→', '工作区', '· 丢弃未暂存修改'];
+        ? [source, '→', '暂存区', '· 工作区保留']
+        : [source, '→', '工作区', result.command.source ? '· 暂存区不变' : '· 丢弃未暂存修改'];
       labels.forEach((text, i) => $('flow').append(node('span', i === 2 ? 'flow-active' : '', text)));
     }
     if (result.ok && result.command?.name === 'stash' && ['push', 'pop', 'apply'].includes(result.command.action)) {
@@ -1037,7 +862,6 @@
     const changed = Boolean(result.ok || result.fetchCompleted);
     lesson.record(result);
     if (remote && result.ok && result.command.name === 'commit') {
-      session.message = '';
       showCommit(session.workspace.commits[result.commitId], false);
     }
     terminalEntry(input, result.output, result, editorMode, branch);
@@ -1106,6 +930,7 @@
         session.buffer = $('file-editor').value;
         session.dirty = true;
         renderFileState(session.selectedFile, session.workspace.fileStatus().find(file => file.path === session.selectedFile), true);
+        renderCode($('work-diff'), session.buffer, Object.hasOwn(session.workspace.index, session.selectedFile) ? session.workspace.index[session.selectedFile] : undefined, true);
         $('editor-status').textContent = roles[editorMode].owner + '草稿 · 执行命令时自动保存';
         renderRecommendations();
       }
@@ -1113,6 +938,7 @@
     }
     dirty = true;
     renderFileState(selectedFile, sim.fileStatus().find(file => file.path === selectedFile), true);
+    renderCode($('work-diff'), $('file-editor').value, Object.hasOwn(sim.state.index, selectedFile) ? sim.state.index[selectedFile] : undefined, true);
     $('editor-status').textContent = '编辑草稿 · 执行命令时自动保存';
     renderRecommendations();
     renderLesson();

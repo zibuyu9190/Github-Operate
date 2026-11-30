@@ -1309,6 +1309,8 @@ kbd {
   fill: none;
   stroke: #475569;
   stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .commit-node {
@@ -1351,18 +1353,20 @@ kbd {
 
 .branch-tag rect {
   stroke: #0f172a;
-  stroke-width: 1.5;
+  stroke-width: 1.4;
 }
 
 .branch-pointer {
   fill: none;
-  stroke: #64748b;
-  stroke-width: 2;
+  stroke: #94a3b8;
+  stroke-width: 1.6;
+  stroke-linecap: round;
 }
 
 .branch-tag .head-caption {
-  font: 700 9px var(--mono);
-  fill: #047857;
+  font: 700 8.5px var(--mono);
+  fill: #064e3b;
+  letter-spacing: 0.4px;
 }
 
 .new-node {

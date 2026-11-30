@@ -64,7 +64,9 @@ test('完整 HTTP 服务启动后可执行命令并创建 PR，没有资源错�
   await command(page, 'git switch dev'); await command(page, 'git switch -c feature-http');
   await page.locator('#file-editor').fill('HTTP 发布验收\n');
   for (const text of ['git add hello.txt', 'git commit -m "HTTP 启动验证"', 'git push -u origin feature-http']) await command(page, text);
-  await page.locator('#pr-open').click(); await page.locator('#pr-new').click();
+  await page.locator('#repository-open').click();
+  await page.locator('#repo-tab-pr').click();
+  await page.locator('#pr-new').click();
   await page.locator('#pr-create-title').fill('HTTP 服务上的 PR');
   await page.locator('#pr-source').selectOption('feature-http');
   await page.locator('#pr-target').selectOption('dev');
@@ -79,6 +81,8 @@ for (const missing of [
   const page = await open(t, missing);
   assert.match(await page.locator('#startup-notice').textContent(), /普通 Git 练习仍可使用.*重新双击桌面快捷方式/);
   assert.equal(await page.locator('#pr-open').count(), 0);
+  assert.equal(await page.locator('#repo-tab-pr').count(), 0);
+  assert.equal(await page.locator('#repository-open').textContent(), '仓库浏览');
   await command(page, 'git switch dev');
   await page.locator('#file-editor').fill('缺少 PR 扩展时仍可提交\n');
   await command(page, 'git add hello.txt'); await command(page, 'git commit -m "核心练习可用"');

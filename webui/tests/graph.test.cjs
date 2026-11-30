@@ -169,7 +169,7 @@ test('一条分支再次分叉时避开同层已有提交，多分支节点不�
   }
   for (const row of rows.values()) {
     row.sort((a, b) => a - b);
-    for (let i = 1; i < row.length; i++) assert.ok(row[i] - row[i - 1] >= 200);
+    for (let i = 1; i < row.length; i++) assert.ok(row[i] - row[i - 1] >= 120);
   }
   for (const tag of view.all().filter(e => e.attrs.class === 'branch-tag')) {
     const x = Number(tag.attrs.transform.match(/translate\(([^ ]+)/)[1]);

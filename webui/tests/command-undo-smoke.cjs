@@ -102,6 +102,7 @@ test('自动保存前的草稿、暂存区、输入和历史可连续撤销，�
   assert.deepEqual(await repository(page), initial);
   assert.equal(await editor.inputValue(), '尚未保存的草稿\n');
   assert.match(await page.locator('#file-state').textContent(), /草稿未保存/);
+  assert.match(await page.locator('#work-diff').textContent(), /\+尚未保存的草稿/);
   assert.equal(await page.locator('#terminal-history-copy').isDisabled(), true);
   assert.equal(await page.locator('.terminal-entry').count(), 0);
   await input.fill('待执行文本');
@@ -138,7 +139,7 @@ test('冲突继续命令可恢复已暂存的解决结果，再连续退回冲�
   assert.doesNotMatch(await page.locator('.lesson-badge').textContent(), /已完成/);
 });
 
-test('三个身份按全局顺序撤销按钮提交、push、fetch，恢复其他身份草稿与终端', async t => {
+test('三个身份按全局顺序撤销跨身份提交、push、fetch，恢复其他身份草稿与终端', async t => {
   const page = await open(t);
   const editor = page.locator('#file-editor'), input = page.locator('#command');
   await editor.fill('我的未保存草稿\n');
@@ -148,18 +149,17 @@ test('三个身份按全局顺序撤销按钮提交、push、fetch，恢复其�
   await input.fill('负责人待输入');
   await page.locator('#terminal-remote').click();
   await editor.fill('协作者将要发布的内容\n');
-  await page.locator('#remote-stage-file').click();
-  await page.locator('#remote-message').fill('按钮提交');
+  await command(page, 'git add hello.txt');
   const staged = await repository(page);
-  await page.locator('#remote-submit').click();
+  await command(page, 'git commit -m "跨身份提交"');
   const committed = await repository(page);
-  await page.locator('#remote-push').click();
+  await command(page, 'git push');
   const published = await repository(page);
   assert.notDeepEqual(published.remote, committed.remote);
   await page.locator('#terminal-integrator').click();
-  // fetch 按钮保存当前草稿；撤销需恢复其原来的未保存状态。
+  // fetch 命令会自动保存当前草稿；撤销需恢复其原来的未保存状态。
   const integratorBefore = await repository(page);
-  await page.locator('.remote-editor-toolbar button').click();
+  await command(page, 'git fetch origin');
   assert.equal((await repository(page)).tracking.main, published.remote.branches.main);
   await page.locator('#terminal-local').click();
   await editor.fill('fetch 后覆盖的草稿\n');
@@ -167,14 +167,14 @@ test('三个身份按全局顺序撤销按钮提交、push、fetch，恢复其�
   assert.equal(await page.locator('#terminal-integrator').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await repository(page), integratorBefore);
   assert.equal(await editor.inputValue(), '合并负责人未保存草稿\n');
-  assert.equal(await input.inputValue(), '负责人待输入');
+  assert.equal(await input.inputValue(), 'git fetch origin');
   assert.match(await page.locator('#file-state').textContent(), /草稿未保存/);
   await undo(page);
   assert.equal(await page.locator('#terminal-remote').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await repository(page), committed);
   await undo(page);
   assert.deepEqual(await repository(page), staged);
-  assert.equal(await page.locator('#remote-message').inputValue(), '按钮提交');
+  assert.equal(await input.inputValue(), 'git commit -m "跨身份提交"');
   assert.equal(await page.locator('#terminal-history-copy').textContent(), '复制历史（1）');
   await page.locator('#terminal-local').click();
   assert.equal(await editor.inputValue(), '我的未保存草稿\n');
@@ -325,7 +325,8 @@ test('撤销重置恢复命令撤销栈，切换场景与刷新清空；手机�
   assert.equal(await page.locator('#undo-command').isDisabled(), true);
   await command(page, 'git switch -c after-reset');
   await page.locator('#undo-restart').click();
-  assert.match(await page.locator('#command-undo-info').textContent(), /git switch -c feature.*剩余 1 步/);
+  assert.equal(await page.locator('#undo-command').isDisabled(), false);
+  assert.equal(await page.locator('#command-undo-info, .command-undo-hint').count(), 0);
   await undo(page);
   assert.deepEqual(await repository(page), initial);
   await command(page, 'git status');
@@ -335,9 +336,7 @@ test('撤销重置恢复命令撤销栈，切换场景与刷新清空；手机�
   await page.reload();
   assert.equal(await page.locator('#undo-command').isDisabled(), true);
   const button = await page.locator('#undo-command').boundingBox();
-  const info = await page.locator('#command-undo-info').boundingBox();
   assert.ok(button.x >= 0 && button.x + button.width <= 320);
-  assert.ok(info.x >= 0 && info.x + info.width <= 320);
   await page.locator('#undo-command').scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(scratch, 'command-undo-mobile.png') });
 });
@@ -352,7 +351,6 @@ test('只保留最近一百条命令，长命令按纯文本换行且撤销历�
       document.getElementById('command-form').requestSubmit();
     }
   });
-  assert.match(await page.locator('#command-undo-info').textContent(), /剩余 100 步/);
   await page.evaluate(() => { for (let i = 0; i < 100; i++) document.getElementById('undo-command').click(); });
   assert.equal(await page.locator('#undo-command').isDisabled(), true);
   assert.equal(await page.locator('.terminal-entry').count(), 2);
@@ -360,8 +358,7 @@ test('只保留最近一百条命令，长命令按纯文本换行且撤销历�
   assert.ok((await repository(page)).branches.retained);
   const long = 'git commit -m "<script>' + '很长的中文说明'.repeat(15) + '</script>"';
   await command(page, long, false);
-  assert.ok((await page.locator('#command-undo-info').textContent()).includes(long));
-  assert.equal(await page.locator('#command-undo-info script').count(), 0);
+  assert.equal(await page.locator('.command-panel script').count(), 0);
   await page.locator('.command-undo').screenshot({ path: path.join(scratch, 'command-undo-desktop.png') });
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
@@ -372,4 +369,48 @@ test('只保留最近一百条命令，长命令按纯文本换行且撤销历�
   await page.locator('#terminal-history-copy').click();
   await page.waitForFunction(() => Boolean(window.copiedUndoHistory));
   assert.doesNotMatch(await page.evaluate(() => window.copiedUndoHistory), /<script>/);
+});
+
+test('键盘连续撤销保留按钮焦点且不误弹补全，切换参考方案后撤销保留所选方案', async t => {
+  const page = await open(t, { width: 1366, height: 768 });
+  const initial = await repository(page);
+  const layout = await page.evaluate(() => {
+    const panel = document.querySelector('.command-panel');
+    const undo = document.getElementById('undo-command').getBoundingClientRect();
+    const copy = document.getElementById('terminal-history-copy').getBoundingClientRect();
+    return { overflow: panel.scrollHeight - panel.clientHeight, undo, copy };
+  });
+  assert.ok(layout.overflow <= 1, JSON.stringify(layout));
+  assert.ok(Math.abs(layout.undo.y - layout.copy.y) < 4, JSON.stringify(layout));
+  assert.ok(layout.undo.x >= layout.copy.x + layout.copy.width, JSON.stringify(layout));
+
+  await command(page, 'git branch first');
+  await command(page, 'git switch -c feat');
+  await page.locator('#undo-command').focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'undo-command');
+  assert.equal(await page.locator('#command').inputValue(), 'git switch -c feat');
+  assert.equal(await page.locator('#command-completions').isHidden(), true);
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await repository(page), initial);
+  assert.equal(await page.locator('#undo-command').isDisabled(), true);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'command');
+  assert.equal(await page.locator('#command').inputValue(), 'git branch first');
+  assert.equal(await page.locator('#command-completions').isHidden(), true);
+
+  await command(page, 'git switch -c feat');
+  await undo(page);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'command');
+  assert.equal(await page.locator('#command-completions').isHidden(), true);
+
+  await scene(page, 'reset');
+  await page.locator('#lesson-guide summary').click();
+  await command(page, 'git reset --soft HEAD~1');
+  assert.match(await page.locator('.lesson-badge').textContent(), /已完成/);
+  await page.locator('#lesson-route').selectOption('mixed');
+  await undo(page);
+  assert.equal(await page.locator('#lesson-route').inputValue(), 'mixed');
+  assert.doesNotMatch(await page.locator('.lesson-badge').textContent(), /已完成/);
+  await command(page, 'git reset --mixed HEAD~1');
+  assert.match(await page.locator('.lesson-badge').textContent(), /已完成/);
 });

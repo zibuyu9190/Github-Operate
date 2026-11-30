@@ -348,3 +348,96 @@ test('PR 数据随完整快照恢复；新平台合并不能复用已过期检�
   f.sim.loadScene('basic');
   assert.equal(f.platform.data.requests.length, 0); assert.equal(f.platform.data.protected, false);
 });
+
+test('发起页只读 preview 返回提交、文件、增删行数、落后与冲突状态，不改变快照或编号', () => {
+  const f = fixture();
+  for (const [source, target] of [['dev', 'dev'], ['missing', 'dev'], ['main', 'dev']]) {
+    const before = f.sim.snapshot();
+    const res = f.platform.preview(source, target);
+    assert.equal(res.ok, false);
+    assert.ok(res.error);
+    assert.deepEqual(f.sim.snapshot(), before);
+  }
+  f.feature('feature-order', 'hello.txt', '第一行\n第二行\n');
+  const beforeClean = f.sim.snapshot();
+  const clean = f.platform.preview('feature-order', 'dev');
+  assert.equal(clean.ok, true);
+  assert.deepEqual(clean.commits.map(c => c.id), ['C3']);
+  assert.deepEqual(clean.files, ['hello.txt']);
+  assert.equal(clean.added, 2);
+  assert.equal(clean.removed, 4);
+  assert.equal(clean.behind, false);
+  assert.equal(clean.conflict, null);
+  assert.deepEqual(f.sim.snapshot(), beforeClean);
+
+  f.sim.simulateRemote('dev');
+  f.sim.state.remote.commits[f.sim.state.remote.branches.dev].tree['hello.txt'] = '远程冲突修改\n';
+  const beforeConflict = f.sim.snapshot();
+  const conflicted = f.platform.preview('feature-order', 'dev');
+  assert.equal(conflicted.ok, true);
+  assert.equal(conflicted.behind, true);
+  assert.match(conflicted.conflict, /冲突/);
+  assert.deepEqual(f.sim.snapshot(), beforeConflict);
+
+  f.create();
+  const duplicate = f.platform.preview('feature-order', 'dev');
+  assert.equal(duplicate.ok, false);
+  assert.match(duplicate.error, /已有开放合并请求 #1/);
+});
+
+test('审核人指派与调整：拒绝自派与非法身份（含数组强制转换），仅作者或负责人可调整并写入时间线', () => {
+  const f = fixture(); f.feature();
+  for (const bad of [['local'], [['local']], [['remote']], [123], [null], [{ toString: () => 'remote' }], ['nobody'], 'remote']) {
+    const before = f.sim.snapshot();
+    f.act('create', { title: '非法审核人', source: 'feature-order', target: 'dev', reviewers: bad }, 'local', false);
+    assert.deepEqual(f.sim.snapshot(), before);
+  }
+  assert.equal(f.platform.execute(['local'], 'create', { title: '非字符串身份', source: 'feature-order', target: 'dev' }).ok, false);
+  assert.equal(f.platform.preview(['feature-order'], 'dev').ok, false);
+  const id = f.create('feature-order', { reviewers: ['integrator', 'remote', 'integrator'] });
+  assert.deepEqual(f.platform.request(id).reviewers, ['integrator', 'remote']);
+  f.act('reviewers', { id, reviewers: ['integrator'] }, 'remote', false);
+  for (const bad of [['local'], [['local']], [['remote']]]) {
+    f.act('reviewers', { id, reviewers: bad }, 'integrator', false);
+  }
+  f.act('reviewers', { id, reviewers: ['remote'] }, 'local');
+  assert.deepEqual(f.platform.request(id).reviewers, ['remote']);
+  assert.ok(f.platform.request(id).timeline.some(item => item.message.includes('更新审核人：模拟协作者')));
+  const req = f.platform.request(id);
+  assert.deepEqual(
+    f.platform.eligibility(req, 'integrator', 'merge', f.platform.inspect(req)),
+    f.platform.eligibility(req, 'integrator', 'merge')
+  );
+});
+
+test('合并选项：支持自动删除远程来源分支与压缩预设，公共分支或被依赖分支安全保留', () => {
+  const f = fixture(); f.feature();
+  const id = f.create('feature-order', { deleteSource: true, squash: true });
+  assert.equal(f.platform.request(id).deleteSource, true);
+  assert.equal(f.platform.request(id).squash, true);
+  f.ready(id);
+  const before = f.sim.snapshot();
+  const res = f.act('merge', { id, strategy: 'squash', deleteSource: true });
+  assert.match(res.output, /已自动删除远程 feature-order/);
+  assert.equal(Object.hasOwn(f.sim.state.remote.branches, 'feature-order'), false);
+  assert.equal(Object.hasOwn(f.sim.state.branches, 'feature-order'), true);
+  f.sim.state = before;
+  assert.equal(Object.hasOwn(f.sim.state.remote.branches, 'feature-order'), true);
+
+  // 被其他开放 PR 依赖时自动删分支安全跳过，不阻断合并本身
+  f.create('feature-order', { target: 'main', title: '另一份使用同一分支的 PR' });
+  const keepRes = f.act('merge', { id, strategy: 'merge', deleteSource: true });
+  assert.doesNotMatch(keepRes.output, /已自动删除远程/);
+  assert.equal(Object.hasOwn(f.sim.state.remote.branches, 'feature-order'), true);
+
+  // 公共分支 dev -> main 永不自动删除
+  const pub = fixture();
+  pub.run('git switch dev'); pub.sim.editFile('release.txt', '发布说明\n');
+  pub.run('git add .'); pub.run('git commit -m "准备发布"'); pub.run('git push');
+  pub.act('create', { title: '发布 dev 到 main', source: 'dev', target: 'main', deleteSource: true }, 'local');
+  const pubId = pub.platform.data.requests.at(-1).id;
+  assert.equal(pub.platform.request(pubId).deleteSource, false);
+  pub.ready(pubId);
+  pub.act('merge', { id: pubId, strategy: 'merge', deleteSource: true });
+  assert.equal(Object.hasOwn(pub.sim.state.remote.branches, 'dev'), true);
+});
