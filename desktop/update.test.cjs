@@ -73,8 +73,10 @@ test('桌面更新经过确认并区分安装版和便携版', { timeout: 120000
   });
   const current = installed ? '0.0.1' : version;
   assert.equal(await client.evaluate(c => c.nativeMenu), false);
-  const trigger = page.getByRole('button', { name: 'Git 图解实验室', exact: true });
-  const menu = page.getByRole('menu', { name: 'Git 图解实验室' });
+  const trigger = page.getByRole('button', { name: 'Git实验室', exact: true });
+  const menu = page.getByRole('menu', { name: 'Git实验室' });
+  assert.equal(await page.getByRole('link', { name: 'Git实验室首页' }).locator('.brand-text').evaluate(
+    brand => brand.firstChild.textContent), 'Git实验室');
   const button = menu.getByRole('menuitem');
   assert.equal(await menu.isVisible(), false);
   assert.equal(await page.locator('.header-actions #desktop-check-update').count(), 0);
