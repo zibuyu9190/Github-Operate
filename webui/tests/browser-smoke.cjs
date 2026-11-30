@@ -696,6 +696,20 @@ test('矮窗口（1024x480）允许页面纵向滚动并可正常编辑保存文
   assert.match(await page.locator('#file-message').textContent(), /已保存到工作区/);
 });
 
+test('双栏布局中命令终端的右边缘始终贴齐窗口', async t => {
+  const page = await open(t);
+  for (const width of [2560, 1920, 1440, 1024, 844, 640]) {
+    await page.setViewportSize({ width, height: width < 960 ? 390 : 900 });
+    const { right, viewport, scrollWidth } = await page.evaluate(() => ({
+      right: document.querySelector('.command-panel').getBoundingClientRect().right,
+      viewport: document.documentElement.clientWidth,
+      scrollWidth: document.documentElement.scrollWidth
+    }));
+    assert.equal(right, viewport, `窗口宽 ${width}px 时终端应贴齐右边缘`);
+    assert.equal(scrollWidth, viewport, `窗口宽 ${width}px 时页面不应横向溢出`);
+  }
+});
+
 test('手机横屏保持左右双栏布局，手机竖屏将命令行置于提交图正下方', async t => {
   const page = await open(t, { width: 844, height: 390 });
   const landscape = await page.evaluate(() => {
