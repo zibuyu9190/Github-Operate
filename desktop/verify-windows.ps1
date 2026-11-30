@@ -68,8 +68,16 @@ foreach ($hive in 'HKCU:', 'HKLM:') {
     }
 }
 $name = $shortcutName + '.lnk'
-$realLinks = @('DesktopDirectory', 'Programs') | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) $name }
-foreach ($link in $realLinks) { if (Test-Path -LiteralPath $link) { throw "已有同名快捷方式 $link" } }
+if (-not $ValidationDirectory) {
+    # 新进程可解析到临时配置，Windows Shell 也可能沿用登录账户的已知文件夹。
+    $env:GIT_PLAYGROUND_ORIGINAL_PROGRAMS = [Environment]::GetFolderPath('Programs')
+    $env:GIT_PLAYGROUND_ORIGINAL_DESKTOP = [Environment]::GetFolderPath('DesktopDirectory')
+}
+$originalFolders = @($env:GIT_PLAYGROUND_ORIGINAL_PROGRAMS, $env:GIT_PLAYGROUND_ORIGINAL_DESKTOP)
+foreach ($folder in $originalFolders) {
+    $link = Join-Path $folder $name
+    if (Test-Path -LiteralPath $link) { throw "已有同名快捷方式 $link" }
+}
 
 # 将 NSIS 的安装器缓存和 Electron 配置限制在项目验证目录，桌面及开始菜单仍由 Windows Shell 解析。
 $env:USERPROFILE = Join-Path $batch 'profile'
@@ -101,7 +109,11 @@ function Get-ShellFolder([int]$id) {
 }
 $cacheFolder = Get-ShellFolder 0x1c
 if ($cacheFolder -ne [IO.Path]::GetFullPath($env:LOCALAPPDATA)) { throw "安装器缓存未指向独立验证目录 $cacheFolder" }
-$links = @(0x02, 0x10) | ForEach-Object { Join-Path (Get-ShellFolder $_) $name }
+$linkFolders = @(
+    ,@((Get-ShellFolder 0x02), $originalFolders[0])
+    ,@((Get-ShellFolder 0x10), $originalFolders[1])
+)
+$links = @($linkFolders | ForEach-Object { foreach ($folder in $_) { Join-Path $folder $name } } | Sort-Object -Unique)
 foreach ($link in $links) { if (Test-Path -LiteralPath $link) { throw "已有同名快捷方式 $link" } }
 
 function Test-PackagedApp([string]$exe) {
@@ -117,9 +129,22 @@ function Test-Updater([string]$exe) {
     if ($LASTEXITCODE) { throw "成品更新验证失败 $exe" }
 }
 
+function Find-InstalledShortcut([string[]]$folders) {
+    # 每个入口必须恰好有一个真实快捷方式，初次安装和原地升级都要满足。
+    $unique = @($folders | Sort-Object -Unique)
+    $found = @($unique | ForEach-Object { Join-Path $_ $name } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+    if ($found.Count -ne 1) {
+        $actual = @($unique | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter 'Git*.lnk' -ErrorAction SilentlyContinue } | ForEach-Object FullName)
+        $registered = Get-ItemPropertyValue $registry ShortcutName
+        throw "快捷方式数量 $($found.Count)，预期 [$name]，登记名称 [$registered]，检查目录 [$($unique -join ', ')]，找到 [$($actual -join ', ')]"
+    }
+    return $found[0]
+}
+
 function Test-Shortcut([string]$link, [string]$profile) {
     # 经由 .lnk 打开正常桌面窗口，模拟用户点标题栏关闭按钮，检查全部子进程退出。
-    $target = (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath
+    $shellFolder = (New-Object -ComObject Shell.Application).NameSpace((Split-Path -LiteralPath $link))
+    $target = $shellFolder.ParseName($name).ExtendedProperty('System.Link.TargetParsingPath')
     if ($target -ne $installedExe) { throw "快捷方式目标错误 $link -> $target" }
     Start-Process -FilePath $link -ArgumentList "`"--user-data-dir=$profile`""
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
@@ -148,6 +173,9 @@ try {
     $location = Get-ItemPropertyValue $registry InstallLocation -ErrorAction SilentlyContinue
     if ($setup.ExitCode -ne 0 -or $location -ne $installDir) {
         throw "当前用户安装失败，退出码 $($setup.ExitCode)，登记目录 [$location]，预期 [$installDir]。"
+    }
+    if (-not $SideBySide) {
+        foreach ($folders in $linkFolders) { Write-Output "已安装快捷方式 $(Find-InstalledShortcut $folders)" }
     }
     if ($VerifyUpgrade) {
         Test-Updater $installedExe
@@ -179,8 +207,8 @@ try {
         foreach ($link in $links) { if (Test-Path -LiteralPath $link) { throw "独立升级测试生成了非预期的快捷方式 $link" } }
     } else {
         $index = 0
-        foreach ($link in $links) {
-            Test-Shortcut $link (Join-Path $batch "shortcut-$index")
+        foreach ($folders in $linkFolders) {
+            Test-Shortcut (Find-InstalledShortcut $folders) (Join-Path $batch "shortcut-$index")
             $index++
         }
     }

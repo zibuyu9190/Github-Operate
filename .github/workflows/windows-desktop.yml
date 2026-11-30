@@ -66,6 +66,14 @@ jobs:
           tar -czf "target/windows/GitPlayground-$env:VERSION-web.tar.gz" -C $site .
       - name: 构建仅用于跨版本升级验收的旧版本
         run: npm run build:upgrade-fixture
+      - name: 恢复发布时使用当前工作流配套的 Windows 验收脚本
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+        shell: pwsh
+        run: |
+          # 两端成品均已从原标签打包，仅更新识别运行机 Shell 目录的外部验收脚本。
+          git fetch --no-tags --depth=1 origin $env:GITHUB_SHA
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git restore --source=$env:GITHUB_SHA -- desktop/verify-windows.ps1
       - name: 验证便携版、跨版本升级、快捷方式及卸载
         shell: pwsh
         run: |
