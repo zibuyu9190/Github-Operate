@@ -23,7 +23,7 @@ Git 图解实验室提供 Windows 桌面版和网页版。可以在虚拟仓库�
 
 ### 从源码构建及验收
 
-在 Windows x64 开发机安装 Node.js 24 LTS，在项目根目录运行以下 PowerShell 命令。首次安装依赖和打包需要联网。
+在 Windows x64 开发机安装与发布构建一致的 Node.js 26.13.1 LTS，在项目根目录运行以下 PowerShell 命令。首次安装依赖和打包需要联网。
 
 ```powershell
 $validation = (New-Item -ItemType Directory -Force target/webui-validation).FullName
