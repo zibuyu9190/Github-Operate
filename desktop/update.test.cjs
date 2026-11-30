@@ -33,7 +33,8 @@ test('桌面更新经过确认并区分安装版和便携版', { timeout: 120000
     await configured;
     const resource = new URL(req.url, 'http://localhost').pathname;
     if (resource === '/latest.yml') {
-      res.end(latest.replace(/^version: [^\r\n]+/, `version: ${advertised}`));
+      if (advertised === null) res.writeHead(404).end();
+      else res.end(latest.replace(/^version: [^\r\n]+/, `version: ${advertised}`));
     } else if (resource === '/' + installerName) {
       downloads++;
       if (corrupt) res.end('损坏的安装包');
@@ -75,39 +76,50 @@ test('桌面更新经过确认并区分安装版和便携版', { timeout: 120000
   });
   const current = installed ? '0.0.1' : version;
   assert.equal(await client.evaluate(c => c.edition), `${installed ? '安装版' : '便携版'} ${current}`);
+  const button = page.locator('.header-actions #desktop-check-update');
+  await button.waitFor();
+  await page.getByRole('button', { name: '正在检查更新…', exact: true }).waitFor();
+  assert.equal(await button.isDisabled(), true);
   startFeed();
 
-  async function waitLabel(expected) {
+  async function waitLabel(expected, minimumPrompts = 0) {
     const until = Date.now() + 30000;
     let state;
     do {
       state = await client.evaluate(c => [c.action.enabled, c.action.label, c.prompts]);
-      if (state[0] && state[1].includes(expected)) return;
+      if (state[0] && state[1].includes(expected) && state[2].length >= minimumPrompts) return;
       await delay(100);
     } while (Date.now() < until);
     assert.fail(`等待菜单「${expected}」超时，当前 ${JSON.stringify(state)}`);
   }
   async function click(...answers) {
-    await client.evaluate((c, values) => {
-      c.answers.push(...values);
-      c.action.click();
-    }, answers);
+    await client.evaluate((c, values) => { c.answers.push(...values); }, answers);
+    await button.click();
   }
   await waitLabel(`发现 ${next}`);
+  await page.getByRole('button', { name: '检查更新', exact: true }).waitFor();
   assert.equal(downloads, 0);
   assert.equal(await client.evaluate(c => c.prompts.length), 1);
   if (!installed) {
+    await page.reload();
+    await page.getByRole('button', { name: '检查更新', exact: true }).waitFor();
     await click(1);
-    await waitLabel(`发现 ${next}`);
+    await waitLabel(`发现 ${next}`, 2);
     assert.deepEqual(await client.evaluate(c => c.opened), [
       `${repository}/releases/download/v${next}/GitPlayground-${next}-win-x64-portable.zip`
     ]);
     assert.equal(downloads, 0);
-    for (advertised of [version, '0.0.1']) {
-      await click();
-      await waitLabel('已是最新版本');
-    }
-    assert.equal(await client.evaluate(c => c.prompts.length), 2);
+    advertised = null;
+    await click();
+    await waitLabel('重试');
+    assert.equal(await client.evaluate(c => c.prompts.at(-1)), '更新未完成');
+    advertised = version;
+    await click();
+    await waitLabel('已是最新版本', 4);
+    advertised = '0.0.1';
+    await client.evaluate(c => { c.action.click(); });
+    await waitLabel('已是最新版本', 5);
+    assert.deepEqual(await client.evaluate(c => c.prompts.slice(-2)), ['当前已是最新版本', '当前已是最新版本']);
     return;
   }
 
@@ -118,6 +130,7 @@ test('桌面更新经过确认并区分安装版和便携版', { timeout: 120000
   corrupt = false;
   await click(1, 0);
   await waitLabel(`重启并更新到 ${next}`);
+  await page.getByRole('button', { name: '重启并更新', exact: true }).waitFor();
   // 用户推迟重启时可以继续完成并记录本轮命令。
   await page.locator('#command').fill('git status');
   await page.locator('#command-form').evaluate(form => form.requestSubmit());

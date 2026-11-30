@@ -15,8 +15,9 @@ function isInstalledHere() {
   }
 }
 
-function enableUpdates(win) {
+function enableUpdates(win, home) {
   const installed = isInstalledHere();
+  const edition = `${installed ? '安装版' : '便携版'} ${app.getVersion()}`;
   let readyVersion = '';
   let busy = false;
   autoUpdater.autoDownload = false;
@@ -26,11 +27,27 @@ function enableUpdates(win) {
   autoUpdater.disableWebInstaller = true;
 
   const menu = Menu.buildFromTemplate([{ label: '软件更新', submenu: [
-    { label: `${installed ? '安装版' : '便携版'} ${app.getVersion()}`, enabled: false },
+    { label: edition, enabled: false },
     { id: 'check-update', label: '检查更新…', click: () => run(true) }
   ] }]);
   Menu.setApplicationMenu(menu);
   const action = menu.getMenuItemById('check-update');
+
+  // 只接受本窗口中实验室主页面的请求。菜单、按钮和启动检查共用同一次下载及重启状态。
+  const contents = win.webContents;
+  function fromHome(event) {
+    return event.senderFrame === contents.mainFrame && event.senderFrame.url === home;
+  }
+  function syncButton() {
+    if (win.isDestroyed() || contents.getURL() !== home) return;
+    const idleLabel = readyVersion ? '重启并更新' : '检查更新';
+    contents.send('updates:state', {
+      enabled: action.enabled, label: action.enabled ? idleLabel : action.label,
+      description: `${edition} · ${action.label}`
+    });
+  }
+  contents.ipc.on('updates:ready', event => { if (fromHome(event)) syncButton(); });
+  contents.ipc.on('updates:check', event => { if (fromHome(event)) void run(true); });
 
   async function confirm(message, detail, accept) {
     if (win.isDestroyed()) return false;
@@ -47,6 +64,7 @@ function enableUpdates(win) {
     busy = true;
     action.enabled = false;
     action.label = '正在检查更新…';
+    syncButton();
     let reportError = manual;
     let idleLabel = '检查更新…';
     try {
@@ -55,6 +73,10 @@ function enableUpdates(win) {
         if (!result || win.isDestroyed()) return;
         if (!result.isUpdateAvailable) {
           idleLabel = '已是最新版本 · 再次检查';
+          if (manual) {
+            await dialog.showMessageBox(win, { type: 'info', title: '软件更新', message: '当前已是最新版本',
+              detail: edition, buttons: ['知道了'] });
+          }
           return;
         }
         const version = result.updateInfo.version;
@@ -70,6 +92,7 @@ function enableUpdates(win) {
         if (!await confirm(`安装版 ${version} 已发布`, '可以在练习时下载。下载完成后，由你决定何时重启。', '下载更新')) return;
         reportError = true;
         action.label = `正在下载 ${version}…`;
+        syncButton();
         await autoUpdater.downloadUpdate();
         readyVersion = version;
       }
@@ -87,11 +110,12 @@ function enableUpdates(win) {
       busy = false;
       action.label = readyVersion ? `重启并更新到 ${readyVersion}…` : idleLabel;
       action.enabled = true;
+      syncButton();
     }
   }
 
-  // 启动检查在窗口显示后进行。后台检查失败时只更新菜单，离线启动也能直接练习。
-  void run(false);
+  // 首次自动检查在窗口显示后启动。后台检查失败时，用户仍可继续练习或手动重试。
+  return () => run(false);
 }
 
 module.exports = { enableUpdates };

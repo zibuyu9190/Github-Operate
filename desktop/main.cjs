@@ -41,13 +41,17 @@ app.whenReady().then(async () => {
     callback({ cancel: !isBundledResource(details.url) && !details.url.startsWith('data:image/') });
   });
 
+  const supportsUpdates = app.isPackaged && process.platform === 'win32';
   const win = new BrowserWindow({
     title: 'Git 图解实验室',
     width: 1440,
     height: 920,
     backgroundColor: '#ffffff',
     show: false,
-    webPreferences: { session: practice, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false }
+    webPreferences: {
+      session: practice, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false,
+      preload: supportsUpdates ? path.join(__dirname, 'preload.cjs') : undefined
+    }
   });
   win.webContents.on('will-navigate', event => {
     if (event.url !== home) event.preventDefault();
@@ -56,11 +60,11 @@ app.whenReady().then(async () => {
     if (isManual(url)) shell.openExternal(url).catch(error => console.error('无法打开官方手册', error));
     return { action: 'deny' };
   });
+  // 预加载脚本会在页面就绪时请求按钮状态，先接入更新处理，再加载页面。
+  const checkOnStartup = supportsUpdates && require('./updates.cjs').enableUpdates(win, home);
   await win.loadURL(home);
   win.show();
-  if (app.isPackaged && process.platform === 'win32') {
-    require('./updates.cjs').enableUpdates(win);
-  }
+  if (checkOnStartup) checkOnStartup();
 }).catch(error => {
   require('electron').dialog.showErrorBox('Git 图解实验室启动失败', error.message);
   app.exit(1);
