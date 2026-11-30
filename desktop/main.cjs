@@ -4,9 +4,10 @@ const { fileURLToPath, pathToFileURL } = require('node:url');
 
 const webRoot = path.join(__dirname, '..', 'webui');
 const home = pathToFileURL(path.join(webRoot, 'index.html')).href;
+const menuStyle = pathToFileURL(path.join(__dirname, 'app-menu.css')).href;
 const manuals = new Set(['git-scm.com', 'learn.microsoft.com']);
 
-// 两端共享 webui 下的静态资源。渲染进程只能访问这个目录，更新网络请求留在主进程。
+// 除桌面菜单样式外，渲染进程仅加载共享网页资源。更新请求留在主进程。
 function isBundledResource(address) {
   try {
     const file = fileURLToPath(address);
@@ -38,19 +39,23 @@ app.whenReady().then(async () => {
   practice.setPermissionCheckHandler((contents, permission) =>
     contents?.getURL() === home && permission === 'clipboard-sanitized-write');
   practice.webRequest.onBeforeRequest((details, callback) => {
-    callback({ cancel: !isBundledResource(details.url) && !details.url.startsWith('data:image/') });
+    callback({ cancel: !isBundledResource(details.url) && details.url !== menuStyle && !details.url.startsWith('data:image/') });
   });
 
-  const supportsUpdates = app.isPackaged && process.platform === 'win32';
+  const windows = process.platform === 'win32';
   const win = new BrowserWindow({
     title: 'Git 图解实验室',
     width: 1440,
     height: 920,
     backgroundColor: '#ffffff',
     show: false,
+    ...(windows && {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { color: '#f8f9fa', symbolColor: '#40454b', height: 34 }
+    }),
     webPreferences: {
       session: practice, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false,
-      preload: supportsUpdates ? path.join(__dirname, 'preload.cjs') : undefined
+      preload: windows ? path.join(__dirname, 'preload.cjs') : undefined
     }
   });
   win.webContents.on('will-navigate', event => {
@@ -60,8 +65,8 @@ app.whenReady().then(async () => {
     if (isManual(url)) shell.openExternal(url).catch(error => console.error('无法打开官方手册', error));
     return { action: 'deny' };
   });
-  // 预加载脚本会在页面就绪时请求按钮状态，先接入更新处理，再加载页面。
-  const checkOnStartup = supportsUpdates && require('./updates.cjs').enableUpdates(win, home);
+  // 页面首次打开和刷新都会向主进程读取当前版本及更新状态。
+  const checkOnStartup = windows && require('./updates.cjs').enableUpdates(win, home);
   await win.loadURL(home);
   win.show();
   if (checkOnStartup) checkOnStartup();

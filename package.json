@@ -1,7 +1,7 @@
 {
   "name": "git-graph-playground",
   "productName": "Git 图解实验室",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "离线练习 Git 命令、分支协作和合并请求的中文桌面实验室",
   "author": "zibuyu9190",
   "repository": "https://github.com/zibuyu9190/Github-Operate",
@@ -31,6 +31,7 @@
     "files": [
       "desktop/main.cjs",
       "desktop/preload.cjs",
+      "desktop/app-menu.css",
       "desktop/updates.cjs",
       "webui/**/*",
       "!webui/tests/**/*"

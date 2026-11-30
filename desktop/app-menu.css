@@ -1,0 +1,81 @@
+/* 拖动区域限制在标题栏，右侧窗口按钮由 Windows 绘制和响应。 */
+.desktop-titlebar {
+  position: sticky;
+  top: 0;
+  z-index: 11;
+  display: flex;
+  align-items: center;
+  flex: 0 0 env(titlebar-area-height, 34px);
+  padding-inline-start: max(8px, env(titlebar-area-x, 0px));
+  background: #f8f9fa;
+  border-bottom: 1px solid #e7e9ec;
+  font: 13px/1.4 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  color: #252a30;
+  user-select: none;
+  app-region: drag;
+}
+
+#desktop-menu-trigger, #desktop-menu { app-region: no-drag; }
+
+#desktop-menu-trigger {
+  anchor-name: --app-menu-trigger;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 9px;
+  height: 25px;
+  border-radius: 5px;
+}
+
+#desktop-menu-trigger::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border: solid #687078;
+  border-width: 0 1px 1px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+#desktop-menu-trigger:hover, .desktop-titlebar:has(:popover-open) #desktop-menu-trigger {
+  background: #e8eaed;
+}
+
+#desktop-menu {
+  position: fixed;
+  position-anchor: --app-menu-trigger;
+  inset: auto;
+  top: calc(anchor(bottom) + 5px);
+  left: anchor(left);
+  margin: 0;
+  width: 220px;
+  padding: 5px;
+  background: #fff;
+  color: inherit;
+  border: 1px solid #e1e4e8;
+  border-radius: 8px;
+  box-shadow: 0 6px 18px #1823301a, 0 2px 4px #1823300d;
+}
+
+.desktop-version {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 7px 9px 9px;
+  margin-bottom: 3px;
+  border-bottom: 1px solid #eceef0;
+  font-variant-numeric: tabular-nums;
+}
+
+.desktop-version small { font-size: 12px; color: #606872; }
+
+#desktop-check-update {
+  display: block;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 4px;
+  text-align: left;
+}
+
+#desktop-check-update:is(:hover, :focus-visible) { background: #f0f2f4; }
+#desktop-check-update[aria-disabled="true"] { color: #6a7179; cursor: default; }
+#desktop-menu-trigger:focus-visible, #desktop-check-update:focus-visible { outline-offset: -2px; }
