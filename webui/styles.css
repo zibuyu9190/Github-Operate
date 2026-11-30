@@ -319,7 +319,7 @@ kbd {
   flex: 1;
   min-height: 0;
   width: 100%;
-  padding: 12px 0 12px 16px;
+  padding: 12px 8px 12px 16px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 400px;
   gap: 12px;
@@ -1653,13 +1653,6 @@ dialog > p {
 }
 
 /* ==================== 响应式适配 ==================== */
-@media (min-width: 640px) {
-  .command-panel {
-    border-top-right-radius: 0;
-    border-bottom-right-radius: 0;
-  }
-}
-
 @media (max-height: 760px) {
   body {
     height: auto;
@@ -1720,7 +1713,7 @@ dialog > p {
     flex: none;
     grid-template-columns: minmax(0, 1fr) minmax(245px, 38%);
     gap: 10px;
-    padding: 10px 0 10px 12px;
+    padding: 10px 8px 10px 12px;
   }
   .graph-header {
     height: auto;

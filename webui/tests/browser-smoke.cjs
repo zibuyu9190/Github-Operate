@@ -696,7 +696,7 @@ test('矮窗口（1024x480）允许页面纵向滚动并可正常编辑保存文
   assert.match(await page.locator('#file-message').textContent(), /已保存到工作区/);
 });
 
-test('双栏布局中命令终端的右边缘始终贴齐窗口', async t => {
+test('双栏布局中命令终端右侧保留 8px 空隙', async t => {
   const page = await open(t);
   for (const width of [2560, 1920, 1440, 1024, 844, 640]) {
     await page.setViewportSize({ width, height: width < 960 ? 390 : 900 });
@@ -705,7 +705,7 @@ test('双栏布局中命令终端的右边缘始终贴齐窗口', async t => {
       viewport: document.documentElement.clientWidth,
       scrollWidth: document.documentElement.scrollWidth
     }));
-    assert.equal(right, viewport, `窗口宽 ${width}px 时终端应贴齐右边缘`);
+    assert.equal(viewport - right, 8, `窗口宽 ${width}px 时终端右侧应留 8px`);
     assert.equal(scrollWidth, viewport, `窗口宽 ${width}px 时页面不应横向溢出`);
   }
 });
