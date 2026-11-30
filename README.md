@@ -74,7 +74,7 @@ npm run dist:win     # 生成 target/windows/ 中的安装包和便携 ZIP
 
 ### GitHub Pages 在线 / 手机访问
 
-在 GitHub 仓库的 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**。若 `github-pages` 环境限制部署来源，在 **Settings → Environments → github-pages** 中允许版本标签 `v*`，并允许默认分支上的手动恢复部署。公开正式 Release 后，工作流部署同版网页。电脑和手机均可通过 Pages 地址直接练习，虚拟仓库在浏览器内存中运行。[Pages 工作流](.github/workflows/pages.yml)
+在 GitHub 仓库的 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**。`github-pages` 环境的部署来源可以限制为 `main`。公开正式 Release 后，工作流会在 `main` 上启动部署，从 Latest Release 获取与桌面包一起生成的网页。手动恢复部署时也选择 `main`。电脑和手机均可通过 Pages 地址直接练习，虚拟仓库在浏览器内存中运行。[Pages 工作流](.github/workflows/pages.yml)
 
 - 九个练习场景：基础提交、分支与合并、合并冲突、变基、Reset 对比、远程协作、暂存与修订、摘取与救援、双人协作。
 - 每个场景默认预设 `main` 和 `dev`：我的本地、共享远程及各身份的远程跟踪引用中，`dev` 分别指向各自 `main` 的初始提交。模拟协作者与合并负责人也预设本地 `dev`，三个身份均可直接 `git switch dev`，并已关联上游 `origin/dev`。基础场景中两条分支都从 C2 开始，当前仍为 main；其他场景保留原有当前分支和练习状态。预设分支不增加提交或命令记录，重置或刷新后恢复。
