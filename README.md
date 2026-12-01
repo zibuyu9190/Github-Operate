@@ -1,8 +1,8 @@
-# Github-Operate
+# Git 命令实验室
 
-Git 图解实验室提供 Windows 桌面版和网页版。可以在虚拟仓库里练习 Git 命令、观察提交图，并用三个身份演练推送、冲突解决与 PR 审核。仓库另附用于 IDEA 练习的 Spring Boot 示例。
+在虚拟仓库里输入 Git 命令，观察提交图、暂存区和工作区的变化。九个场景支持切换「我的本地」「模拟协作者」和「合并负责人」，练习推送、冲突解决与 PR 审核。
 
-**v1.2.0 是首个正式版。** 可从 [GitHub Releases](https://github.com/zibuyu9190/Github-Operate/releases/latest) 下载 Windows 版，也可直接打开[网页版](https://zibuyu9190.github.io/Github-Operate/)。
+**v1.2.1 是独立 Git 命令实验室的首个正式版。** [打开网页版](https://zibuyu9190.github.io/Github-Operate/) · [下载 Windows 安装包或免安装包](https://github.com/zibuyu9190/Github-Operate/releases/latest)
 
 ## Windows 桌面版
 
@@ -17,7 +17,7 @@ Git 图解实验室提供 Windows 桌面版和网页版。可以在虚拟仓库�
 
 关闭窗口即退出，下次打开从基础场景开始。需要留存练习记录时，关闭前点击「复制历史」或「复制全部角色」。点击手册中的官方文档链接会打开系统浏览器。当前安装包未签名，Windows 可能提示发布者未知。
 
-在桌面版左上角打开 **Git命令实验室 → 检查更新**，也能在同一菜单看到当前版本号和安装类型。已安装 1.1.x 测试版的用户可以直接升级到正式版。1.1.3 的同一菜单叫「Git实验室」，1.1.2 叫「Git 图解实验室」。1.1.1 的入口在「命令手册」旁，1.1.0 的入口是「软件更新 → 检查更新…」。
+在桌面版左上角打开 **Git命令实验室 → 检查更新**，也能在同一菜单看到当前版本号和安装类型。v1.2.0 和 1.1.x 安装版用户都可以直接升级。1.1.3 的同一菜单叫「Git实验室」，1.1.2 叫「Git 图解实验室」。1.1.1 的入口在「命令手册」旁，1.1.0 的入口是「软件更新 → 检查更新…」。
 
 - **安装版**发现新版后会询问是否下载。下载完成可以继续练习，等准备好后再打开左上角的应用菜单，选择「重启并更新」。重启会结束当前练习。
 - **便携版**会提示下载同版本的 ZIP，在新目录完整解压后启动即可。
@@ -199,46 +199,3 @@ node --test webui/tests/startup-smoke.cjs
 Windows 上可执行 `node --test webui/tests/service-smoke.cjs`。该测试需 PowerShell 7，在验证目录复制静态页面和服务脚本，使用独立的回环端口验证启动、复用、并发请求和停止。
 
 命令语义参考 Git 官方的 [merge](https://git-scm.com/docs/git-merge)、[rebase](https://git-scm.com/docs/git-rebase)、[reset](https://git-scm.com/docs/git-reset)、[revert](https://git-scm.com/docs/git-revert)、[push](https://git-scm.com/docs/git-push)、[restore](https://git-scm.com/docs/git-restore)、[stash](https://git-scm.com/docs/git-stash)、[show](https://git-scm.com/docs/git-show)、[branch](https://git-scm.com/docs/git-branch)、[remote](https://git-scm.com/docs/git-remote)、[cherry-pick](https://git-scm.com/docs/git-cherry-pick)、[checkout](https://git-scm.com/docs/git-checkout)、[switch](https://git-scm.com/docs/git-switch)、[commit](https://git-scm.com/docs/git-commit)、[rm](https://git-scm.com/docs/git-rm)、[mv](https://git-scm.com/docs/git-mv)、[tag](https://git-scm.com/docs/git-tag) 和 [reflog](https://git-scm.com/docs/git-reflog) 说明。
-
-## 环境
-
-- Java 21
-- Spring Boot 4.1.1
-- Maven Wrapper 3.9.16（已包含，无需额外安装 Maven）
-- 无数据库及其他外部服务依赖
-
-## 在 IDEA 中打开
-
-1. 使用 **File → Open** 选择项目目录或 `pom.xml`，作为 Maven 项目导入。
-2. 将 Project SDK 和 Maven Runner 的 JRE 设置为 JDK 21，等待依赖下载完成。
-3. 运行 `com.example.githuboperate.GithubOperateApplication` 的 `main` 方法。
-4. 打开 <http://localhost:8080/api/greeting>，预期返回：
-
-```json
-{"message":"欢迎学习 Git 分支合并！"}
-```
-
-也可以在 Windows Terminal 的 PowerShell 中从项目根目录运行：
-
-```powershell
-.\mvnw.cmd spring-boot:run
-```
-
-按 `Ctrl+C` 停止服务。默认端口为 8080。
-
-## 验证
-
-```powershell
-.\mvnw.cmd verify
-```
-
-此命令执行编译、接口测试和可执行 JAR 打包；测试使用模拟 Web 环境，不占用 8080 端口。
-
-## Git 与 GitHub
-
-- 主分支：`main`。
-- GitHub 仓库：[zibuyu9190/Github-Operate](https://github.com/zibuyu9190/Github-Operate)。
-- `target/`、IDEA 配置和编译产物不纳入版本管理。
-- 后续从相同的初始提交创建 `A`、`B` 分支：我在 `A` 开发，你在 `B` 开发，再由你在 IDEA 中练习合并和解决冲突。
-
-Git 记录本地提交与合并，GitHub 托管推送后的提交。Push 负责上传提交；合并与冲突处理在整合分支时完成。
