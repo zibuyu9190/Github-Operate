@@ -149,7 +149,7 @@
       const behind = !this.repository().isAncestor(base, head);
       return {
         ok: !duplicate && Boolean(view.mergeBase),
-        error: duplicate ? '相同来源与目标已有开放合并请求 #' + duplicate.id + '，请直接更新原请求。' : view.reasons[0] || (!view.mergeBase ? view.conflict : ''),
+        error: duplicate ? '相同来源与目标已有开放合并请求 !' + duplicate.id + '，请直接更新原请求。' : view.reasons[0] || (!view.mergeBase ? view.conflict : ''),
         source, target, head, base, behind, ...view
       };
     }
@@ -187,7 +187,7 @@
       }
       const duplicate = this.data.requests.find(item => item.id !== request.id && item.status === 'open' && item.source === request.source && item.target === request.target);
       if (duplicate) {
-        return { canReopen: false, reason: 'duplicate', duplicateId: duplicate.id, message: '已有相同来源和目标的开放 PR #' + duplicate.id + '。' };
+        return { canReopen: false, reason: 'duplicate', duplicateId: duplicate.id, message: '已有相同来源和目标的开放合并请求 !' + duplicate.id + '。' };
       }
       return { canReopen: true, reason: 'ok', message: '远程来源分支与提交仍保留。' };
     }
@@ -274,7 +274,7 @@
         request.status = 'open';
         this.event(request, actor, '重新打开 PR。');
         this.sync();
-        return '已重新打开 PR #' + request.id;
+        return '已重新打开合并请求 !' + request.id;
       }
       if (request.status !== 'open') throw new Error('PR 已关闭或已合并，不能继续此操作。');
       // 手工录入模拟 CI 是负责人操作，所有参与者可以读取检查状态。
@@ -297,7 +297,7 @@
         } else {
           request.status = 'closed'; this.event(request, actor, '关闭 PR，分支和提交保留。');
         }
-        return '已更新 PR #' + request.id;
+        return '已更新合并请求 !' + request.id;
       }
       if (action === 'review') {
         const body = text(payload.body || '', '审核意见', 2000, payload.decision !== 'approve');
@@ -313,7 +313,7 @@
         }
         request.reviews.push({ actor, decision: payload.decision, body, head: request.head, mergeBase: view.mergeBase });
         this.event(request, actor, ({ approve: '批准改动', changes: '要求修改', comment: '提交审核评论' })[payload.decision] + (body ? '：' + body : ''));
-        return '已提交 PR #' + request.id + ' 的审核。';
+        return '已提交合并请求 !' + request.id + ' 的审核。';
       }
       if (action === 'comment') return this.comment(request, actor, payload);
       if (action === 'resolve') {
@@ -363,7 +363,7 @@
         reviews: [], comments: [], checks: null, timeline: [], merged: null };
       this.data.requests.push(request);
       this.event(request, actor, '创建' + (request.draft ? '草稿 ' : '') + 'PR。' + (reviewers.length ? '指派审核人：' + reviewers.map(item => ACTORS[item].button).join('、') + '。' : ''));
-      return '已创建 PR #' + request.id + '：' + source + ' → ' + target;
+      return '已创建合并请求 !' + request.id + '：' + source + ' → ' + target;
     }
 
     /** 讨论保留提交版本和可选文件位置；后续推送不自动消除未解决的问题。 */
@@ -388,7 +388,7 @@
       request.comments.push({ id: request.comments.length + 1, actor, body, path, line, head: request.head,
         ...(side && { side, mergeBase: view.mergeBase }), thread: Boolean(payload.thread), resolved: false });
       this.event(request, actor, '添加' + (payload.thread ? '审核讨论' : '评论') + (path ? ' · ' + path + (line ? ':' + line : '') : '') + '：' + body);
-      return '已添加 PR #' + request.id + ' 的讨论。';
+      return '已添加合并请求 !' + request.id + ' 的讨论。';
     }
 
     /** 自动检查只验证虚拟合并和文本标记；业务测试结果由明确标注的模拟 CI 控制台提供。 */
@@ -408,9 +408,9 @@
       if (actor !== 'integrator') throw new Error('只有合并负责人可以执行平台合并。');
       const view = this.eligibility(request, actor, strategy);
       if (!view.canMerge) throw new Error('暂不能合并：' + view.reasons.join('；'));
-      const message = request.title + ' (#' + request.id + ')';
+      const message = request.title + ' (!' + request.id + ')';
       let id;
-      if (strategy === 'merge') id = this.sim.newCommit(view.tree, [request.base, request.head], 'Merge PR #' + request.id + ': ' + request.title, true);
+      if (strategy === 'merge') id = this.sim.newCommit(view.tree, [request.base, request.head], 'Merge MR !' + request.id + ': ' + request.title, true);
       else if (strategy === 'squash') id = this.sim.newCommit(view.tree, [request.base], message, true);
       else {
         let tree = clone(this.sim.state.remote.commits[request.base].tree);
@@ -439,7 +439,7 @@
           cleaned = '已自动删除远程 ' + request.source + '。';
         }
       }
-      return 'PR #' + request.id + ' 已合并到远程 ' + request.target + '：' + id + '。' + cleaned + '请各身份 fetch 后同步本地分支。';
+      return '合并请求 !' + request.id + ' 已合并到远程 ' + request.target + '：' + id + '。' + cleaned + '请各身份 fetch 后同步本地分支。';
     }
   }
 

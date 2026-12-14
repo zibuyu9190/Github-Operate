@@ -40,14 +40,30 @@
 .pr-brand-sub { color: var(--gl-muted); font-size: 12px; }
 .pr-header .pr-field { display: flex; align-items: center; gap: 8px; margin: 0; }
 .pr-header .pr-field > span { white-space: nowrap; }
-.pr-settings, .pr-feedback, .pr-undo-preview { margin: 0; padding: 8px 20px; font-size: 12px; line-height: 1.6; }
-.pr-undo-preview { color: var(--gl-muted); border-bottom: 1px solid var(--gl-border); background: var(--gl-canvas); overflow-wrap: anywhere; }
-.pr-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; border-bottom: 1px solid var(--gl-border); background: #f2f4fa; }
-.pr-settings .pr-field { display: flex; flex-direction: row-reverse; align-items: center; gap: 7px; margin: 0; }
-.pr-settings > span, .pr-muted { color: var(--gl-muted); font-size: 12px; line-height: 1.65; }
+.pr-feedback { margin: 0; padding: 8px 20px; font-size: 12px; line-height: 1.6; }
+.pr-sim-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-width: 0; }
+.pr-sim-tag { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px; background: #e2e8f0; color: #334155; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.pr-sim-actor { display: inline-flex !important; align-items: center; gap: 6px; margin: 0 !important; font-size: 12px; font-weight: 600; color: #1e293b; }
+.pr-sim-actor > span { white-space: nowrap; }
+.pr-sim-actor select { width: auto !important; padding: 3px 8px !important; border: 1px solid #cbd5e1 !important; border-radius: 6px !important; background: #ffffff !important; color: #0f172a !important; font-size: 12px !important; cursor: pointer; }
+.pr-sim-undo { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; flex: 1 1 200px; min-width: 0; }
+.pr-undo-preview { margin: 0; color: #475569; font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.pr-project-settings { margin-left: auto; max-width: 100%; }
+.pr-project-settings[open] { flex-basis: 100%; margin-left: 0; padding-top: 6px; border-top: 1px dashed #cbd5e1; }
+.pr-project-settings summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; color: #1e293b; font-size: 12px; font-weight: 600; user-select: none; }
+.pr-project-settings summary::-webkit-details-marker { display: none; }
+.pr-project-settings summary.is-protected { border-color: #93c5fd; background: #eff6ff; color: #1d4ed8; }
+.pr-settings-body { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 6px; }
+.pr-settings-body .pr-field { display: flex; flex-direction: row-reverse; align-items: center; gap: 7px; margin: 0; font-size: 12px; }
+.pr-muted { color: var(--gl-muted); font-size: 12px; line-height: 1.65; }
 .pr-feedback { color: #108548; background: #ecfdf3; border-bottom: 1px solid #a6e3be; max-height: 24dvh; overflow-y: auto; overflow-wrap: anywhere; }
 .pr-feedback:empty { display: none; }
 .pr-feedback.error { color: #ae1800; background: #fef1ef; border-bottom-color: #f8b4a8; }
+/* 终端推送后的离线 MR 快捷入口，只作页面交互辅助，不写入纯文本历史。 */
+.terminal-mr-shortcut { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: 6px; padding: 6px 9px; border: 1px solid #1e3a5f; border-radius: 6px; background: #0f243d; color: #bfdbfe; font-size: 11.5px; line-height: 1.5; }
+.terminal-mr-btn { padding: 3px 9px; border: 1px solid #38bdf8; border-radius: 5px; background: #1e3a5f; color: #e0f2fe; font: 600 11.5px inherit; cursor: pointer; }
+.terminal-mr-btn:hover { background: #2563eb; border-color: #60a5fa; color: #ffffff; }
+.terminal-mr-btn:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
 
 .pr-body { padding: 16px 20px 22px; min-height: 460px; }
 .pr-page-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
@@ -218,7 +234,9 @@
   .pr-header { padding: 10px 12px; gap: 8px; }
   .pr-brand { flex-basis: 100%; }
   .pr-header h2 { font-size: 16px; }
-  .pr-settings, .pr-feedback, .pr-undo-preview { padding: 8px 12px; }
+  .pr-feedback { padding: 8px 12px; }
+  .pr-sim-bar { gap: 6px 8px; }
+  .pr-project-settings { margin-left: 0; }
   .pr-body { padding: 12px; }
   .pr-tabs .button { font-size: 11.5px; padding: 7px 8px; }
 }

@@ -352,6 +352,11 @@
       commandLine.append(node('span', 'terminal-command-status terminal-command-' + status[0], status[1]));
     }
     entry.append(commandLine, node('pre', 'terminal-output ' + type, output));
+    if (result?.ok && result.command?.name === 'push' && !result.command.deleteRemote && prView?.renderPushShortcut) {
+      const pushedBranch = result.branch || result.command.branch || sim.state.upstreams[branch] || branch;
+      const shortcut = prView.renderPushShortcut(pushedBranch);
+      if (shortcut) entry.append(shortcut);
+    }
     $('terminal').append(entry);
     while ($('terminal').children.length > 80) $('terminal').firstElementChild.remove();
     $('terminal').scrollTop = $('terminal').scrollHeight;
@@ -456,7 +461,7 @@
     const branch = graphState().head.branch;
     const result = prPlatform.execute(editorMode, action, payload);
     const requestId = result.requestId || payload.id;
-    const label = (action === 'protection' ? 'PR 平台' : 'PR' + (requestId ? ' #' + requestId : '')) + ' · ' + caption;
+    const label = (action === 'protection' ? 'MR 平台' : 'MR' + (requestId ? ' !' + requestId : '')) + ' · ' + caption;
     terminalEntry(label, result.output, result, editorMode, branch);
     recordCommandUndo(snapshot, label);
     render(result.ok);

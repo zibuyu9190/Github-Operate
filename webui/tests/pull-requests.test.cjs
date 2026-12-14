@@ -382,7 +382,7 @@ test('发起页只读 preview 返回提交、文件、增删行数、落后与�
   f.create();
   const duplicate = f.platform.preview('feature-order', 'dev');
   assert.equal(duplicate.ok, false);
-  assert.match(duplicate.error, /已有开放合并请求 #1/);
+  assert.match(duplicate.error, /已有开放合并请求 !1/);
 });
 
 test('审核人指派与调整：拒绝自派与非法身份（含数组强制转换），仅作者或负责人可调整并写入时间线', () => {

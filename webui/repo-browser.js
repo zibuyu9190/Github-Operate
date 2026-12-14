@@ -239,6 +239,10 @@
       headerActions.append(this.headerExtra, this.count, this.closeButton);
       header.append(identity, this.codeTabBadge, headerActions);
 
+      this.simBar = make('div', 'repo-sim-bar');
+      this.simBar.id = 'repo-sim-bar';
+      this.simBar.hidden = true;
+
       this.navBar = make('div', 'repo-platform-nav');
       this.navBar.hidden = true;
       this.navTabs = make('nav', 'repo-nav-tabs');
@@ -322,7 +326,7 @@
       this.codePanel = make('div', 'repo-code-panel');
       this.codePanel.append(toolbar, this.mrBanner, this.notice, this.body);
 
-      this.dialog.append(header, this.navBar, this.codePanel);
+      this.dialog.append(header, this.simBar, this.navBar, this.codePanel);
       document.body.append(this.dialog);
 
       this.dialog.addEventListener('close', () => {
@@ -342,7 +346,7 @@
     }
 
     /** 挂载代码平台子页签（如合并请求），未挂载时仓库浏览保持原有独立轻量形态。 */
-    mountExtension({ id, tabId, label, panel, headerControl, navAction, onShow, onClose, renderBanner }) {
+    mountExtension({ id, tabId, label, panel, headerControl, simBar, navAction, onShow, onClose, renderBanner }) {
       const tabButton = this.button(label, () => this.selectTab(id), 'repo-nav-tab');
       tabButton.id = tabId;
       tabButton.setAttribute('aria-pressed', 'false');
@@ -352,6 +356,10 @@
       if (headerControl) {
         this.headerExtra.append(headerControl);
         this.headerExtra.hidden = false;
+      }
+      if (simBar) {
+        this.simBar.append(simBar);
+        this.simBar.hidden = false;
       }
       if (navAction) {
         navAction.hidden = true;

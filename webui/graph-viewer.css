@@ -78,7 +78,8 @@ body.repository-browser-open { overflow: hidden !important; }
 .repo-code-tab > span { font-size: 11.5px; color: #cbd5e1; }
 .repo-header-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; flex-wrap: wrap; }
 .repo-header-extra { display: flex; align-items: center; gap: 8px; }
-.repo-header-extra[hidden], .repo-code-tab[hidden], .repo-file-count[hidden], .repo-platform-nav[hidden], .repo-code-panel[hidden], .repo-mr-banner[hidden] { display: none !important; }
+.repo-header-extra[hidden], .repo-sim-bar[hidden], .repo-code-tab[hidden], .repo-file-count[hidden], .repo-platform-nav[hidden], .repo-code-panel[hidden], .repo-mr-banner[hidden] { display: none !important; }
+.repo-sim-bar { flex: none; padding: 6px 20px; background: #f1f5f9; border-bottom: 1px solid #cbd5e1; color: #334155; font-size: 12px; }
 .repo-actor-field { display: inline-flex !important; align-items: center; gap: 7px; margin: 0 !important; color: #cbd5e1; font-size: 12px; font-weight: 600; }
 .repo-actor-field > span { white-space: nowrap; }
 .repo-actor-field select { width: auto !important; padding: 4px 8px !important; border: 1px solid #475569 !important; border-radius: 6px !important; background: #1e293b !important; color: #f8fafc !important; font-size: 12px !important; cursor: pointer; }
@@ -91,6 +92,7 @@ body.repository-browser-open { overflow: hidden !important; }
 .repo-code-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .repo-mr-banner { flex: none; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; padding: 8px 20px; background: #eef6ff; border-bottom: 1px solid #bfdbfe; color: #1e3a8a; font-size: 12.5px; }
 .repo-mr-banner-copy { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
+.repo-mr-banner-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .repo-mr-banner-icon { font-weight: 700; color: #1f75cb; }
 .repo-file-count { padding: 4px 10px; border: 1px solid #334155; border-radius: 999px; background: #1e293b; color: #cbd5e1; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
 .repo-button { flex: none; padding: 5px 12px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #0f172a; font: 600 12px inherit; cursor: pointer; transition: background .12s, border-color .12s; }
@@ -200,6 +202,7 @@ body.repository-browser-open { overflow: hidden !important; }
   .repository-browser { width: calc(100vw - 16px); height: calc(100dvh - 16px); max-height: calc(100dvh - 16px); }
   .repo-header { padding: 10px 14px; gap: 8px; }
   .repo-header-actions { width: 100%; justify-content: space-between; margin-left: 0; }
+  .repo-sim-bar { padding: 6px 12px; }
   .repo-platform-nav { padding: 0 12px; }
   .repo-nav-tab { padding: 8px 10px; font-size: 12px; }
   .repo-mr-banner { padding: 8px 14px; }
