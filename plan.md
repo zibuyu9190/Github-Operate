@@ -12,7 +12,7 @@
   - `~/.codex/AGENTS.md`（用户级全局规范）
   - `D:\Dev\AiCode\Github-Operate\AGENTS.md`（`my-agents-auto version=2.2.0`）
   - `D:\Dev\AiCode\Github-Operate\docs\agents-workflow.md`（`my-agents-auto version=2.2.0`）
-- **当前授权状态**：用户于 2026-12-14 明确授权按 `docs/agents-workflow.md`（`2.2.0`）实施 `M1`（开发 → 验证 → 独立 A 审核与必要返修直至 `M1` 关闭）。当前展开 `T1.1`。
+- **当前授权状态**：用户于 2026-12-14 明确授权按 `docs/agents-workflow.md`（`2.2.0`）实施 `M1`（开发 → 验证 → 独立 A 审核与必要返修直至 `M1` 关闭）。`T1.1` 已自检并转待审核，当前展开 `T1.2`。
 - **专项硬约束**：
   1. **严禁制造不可验证的中间状态**：每个子任务须在自身范围内同步维护对应测试，保证每个业务候选提交均通过对应单元与浏览器冒烟门禁。
   2. **保护 `inspect().commits` 正序契约**：`webui/pull-requests.js` 中 `merge()` 的 `rebase` 重放依赖 `inspect().commits` 按提交顺序从旧到新遍历；提交倒序仅能在视图层（`webui/pull-request-view.js`）渲染时反转。
@@ -24,8 +24,8 @@
 
 | 子任务 | 名称 | 状态 | 执行方与阶段 | 前置依赖 | 固定业务候选 SHA | 审退计数（主会话 / B1 / B2） | 升级阶段 |
 |---|---|---|---|---|---|---|---|
-| T1.1 | 平台状态机核心缺陷修复与契约加固（P1、S2、S1 契约、Assignee） | 📌 当前展开 | 主会话 · 首轮开发 | 无 | — | 0 / 0 / 0 | 常规 |
-| T1.2 | 工作台模拟栏瘦身、`!N` 全栈统一与入口/列表引导修复（P3、P5、推送直达） | ⬜ 待启动 | 主会话 · 未展开 | T1.1 | — | 0 / 0 / 0 | 常规 |
+| T1.1 | 平台状态机核心缺陷修复与契约加固（P1、S2、S1 契约、Assignee） | 🔎 待审核 | 主会话 · 已交审 | 无 | `7497248ec64675ab04c58cb17595dc053f32be8f` | 0 / 0 / 0 | 常规 |
+| T1.2 | 工作台模拟栏瘦身、`!N` 全栈统一与入口/列表引导修复（P3、P5、推送直达） | 📌 当前展开 | 主会话 · 首轮开发 | T1.1 | — | 0 / 0 / 0 | 常规 |
 | T1.3 | 新建 MR 两步流程、跨分支草稿隔离与表单校验（P2、P4、自动标题与草稿联动） | ⬜ 待启动 | 主会话 · 未展开 | T1.2 | — | 0 / 0 / 0 | 常规 |
 | T1.4 | 详情页版本绑定审核、缺失/回退态闭环、活动流去重、视图提交倒序与文档同步 | ⬜ 待启动 | 主会话 · 未展开 | T1.3 | — | 0 / 0 / 0 | 常规 |
 
@@ -94,7 +94,7 @@
 
 | 轮次 | 子任务 | 固定业务候选 SHA | 关键实现与边界说明 | 验证命令与结果 | 已知风险 / 限制 |
 |---|---|---|---|---|---|
-| — | — | — | 尚未展开 | — | — |
+| 1 | T1.1 | `7497248ec64675ab04c58cb17595dc053f32be8f` | [webui/pull-requests.js](webui/pull-requests.js)：P1 改用保守外部合并判据（`head===request.head && base!==request.base && !isAncestor(head, previousBase) && isAncestor(head, base)`）并新增 `reopenState()` 区分外部合入与来源撤回；S2 缺失分支/基线时拒绝正式审核且 `eligibility()` 强制 `request.head && view.mergeBase` 杜绝 `null===null`；S1 在 `dispatch()` 补充可选 `version.mergeBase` 校验；新增 `assignee`（默认发起人、不授予自批或越权合并）。本步暂不改 `#N→!N` 文案，保持现有测试零破坏。 | `webui/tests/*.test.cjs`（含 `git-reference.test.cjs`）+ `pull-requests.test.cjs` + `pull-requests-smoke.cjs` 全通过（PR 单测与冒烟 46/46、非 git-reference 全量单测 288/288、UTF-8 与 `git diff --check` 通过） | `#N→!N` 全栈统一与 UI 侧 S1/S2/P1 展示分别在 T1.2/T1.4 收口 |
 
 ## 5. 审核、补证、复议与升级修复登记
 
