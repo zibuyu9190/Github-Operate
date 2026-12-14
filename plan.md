@@ -12,7 +12,7 @@
   - `~/.codex/AGENTS.md`（用户级全局规范）
   - `D:\Dev\AiCode\Github-Operate\AGENTS.md`（`my-agents-auto version=2.2.0`）
   - `D:\Dev\AiCode\Github-Operate\docs\agents-workflow.md`（`my-agents-auto version=2.2.0`）
-- **当前授权状态**：用户于 2026-12-14 明确授权按 `docs/agents-workflow.md`（`2.2.0`）实施 `M1`（开发 → 验证 → 独立 A 审核与必要返修直至 `M1` 关闭）。`T1.1`、`T1.2` 已自检并转待审核，当前展开 `T1.3`。
+- **当前授权状态**：用户于 2026-12-14 明确授权按 `docs/agents-workflow.md`（`2.2.0`）实施 `M1`（开发 → 验证 → 独立 A 审核与必要返修直至 `M1` 关闭）。`T1.1`、`T1.2`、`T1.3` 已自检并转待审核，当前展开 `T1.4`。
 - **专项硬约束**：
   1. **严禁制造不可验证的中间状态**：每个子任务须在自身范围内同步维护对应测试，保证每个业务候选提交均通过对应单元与浏览器冒烟门禁。
   2. **保护 `inspect().commits` 正序契约**：`webui/pull-requests.js` 中 `merge()` 的 `rebase` 重放依赖 `inspect().commits` 按提交顺序从旧到新遍历；提交倒序仅能在视图层（`webui/pull-request-view.js`）渲染时反转。
@@ -26,8 +26,8 @@
 |---|---|---|---|---|---|---|---|
 | T1.1 | 平台状态机核心缺陷修复与契约加固（P1、S2、S1 契约、Assignee） | 🔎 待审核 | 主会话 · 已交审 | 无 | `7497248ec64675ab04c58cb17595dc053f32be8f` | 0 / 0 / 0 | 常规 |
 | T1.2 | 工作台模拟栏瘦身、`!N` 全栈统一与入口/列表引导修复（P3、P5、推送直达） | 🔎 待审核 | 主会话 · 已交审 | T1.1 | `156340373531ed8bbc55538d329bc312c2ba2685` | 0 / 0 / 0 | 常规 |
-| T1.3 | 新建 MR 两步流程、跨分支草稿隔离与表单校验（P2、P4、自动标题与草稿联动） | 📌 当前展开 | 主会话 · 首轮开发 | T1.2 | — | 0 / 0 / 0 | 常规 |
-| T1.4 | 详情页版本绑定审核、缺失/回退态闭环、活动流去重、视图提交倒序与文档同步 | ⬜ 待启动 | 主会话 · 未展开 | T1.3 | — | 0 / 0 / 0 | 常规 |
+| T1.3 | 新建 MR 两步流程、跨分支草稿隔离与表单校验（P2、P4、自动标题与草稿联动） | 🔎 待审核 | 主会话 · 已交审 | T1.2 | `d2a285e26cc5ac6868fab145fbbff2f153b2c063` | 0 / 0 / 0 | 常规 |
+| T1.4 | 详情页版本绑定审核、缺失/回退态闭环、活动流去重、视图提交倒序与文档同步 | 📌 当前展开 | 主会话 · 首轮开发 | T1.3 | — | 0 / 0 / 0 | 常规 |
 
 ## 3. 子任务拆分与验收明细
 
@@ -96,6 +96,7 @@
 |---|---|---|---|---|---|
 | 1 | T1.1 | `7497248ec64675ab04c58cb17595dc053f32be8f` | [webui/pull-requests.js](webui/pull-requests.js)：P1 改用保守外部合并判据（`head===request.head && base!==request.base && !isAncestor(head, previousBase) && isAncestor(head, base)`）并新增 `reopenState()` 区分外部合入与来源撤回；S2 缺失分支/基线时拒绝正式审核且 `eligibility()` 强制 `request.head && view.mergeBase` 杜绝 `null===null`；S1 在 `dispatch()` 补充可选 `version.mergeBase` 校验；新增 `assignee`（默认发起人、不授予自批或越权合并）。本步暂不改 `#N→!N` 文案，保持现有测试零破坏。 | `webui/tests/*.test.cjs`（含 `git-reference.test.cjs`）+ `pull-requests.test.cjs` + `pull-requests-smoke.cjs` 全通过（PR 单测与冒烟 46/46、非 git-reference 全量单测 288/288、UTF-8 与 `git diff --check` 通过） | `#N→!N` 全栈统一与 UI 侧 S1/S2/P1 展示分别在 T1.2/T1.4 收口 |
 | 1 | T1.2 | `156340373531ed8bbc55538d329bc312c2ba2685` | 全栈统一 `!N` 编号（含合并提交与终端平台日志）；[webui/repo-browser.js](webui/repo-browser.js) 挂载紧凑「练习模拟栏」（三身份一键切换 + 撤销预览 + 折叠 `#pr-project-settings`，且代码页撤销不逃逸焦点）；P3 重构 `renderCodeBanner()` 优先当前分支已有单/多开放 MR 再兜底其他分支；[webui/app.js](webui/app.js) 终端 `git push` 成功渲染离线快捷入口（不污染历史复制）；P5 顶栏改准确开放数，列表增「待我审核」筛选并单次缓存 `inspect()`。 | 非 git-reference 全部单测 + `pull-requests-smoke.cjs` + `browser-smoke.cjs` + `command-undo-smoke.cjs` + `startup-smoke.cjs` 共 340/340 全通过（含 `1366×768` 滚轮与 `390×844` 零横向溢出、UTF-8 与 `git diff --check` 通过） | 两步创建流与 P2/P4 在 T1.3 收口；全量含 `git-reference.test.cjs` 与 `service-smoke.cjs` 在 T1.4 终验 |
+| 1 | T1.3 | `d2a285e26cc5ac6868fab145fbbff2f153b2c063` | [webui/pull-request-view.js](webui/pull-request-view.js)：列表入口拆为 Step 1（选择并比较分支，不占编号）→ Step 2（填写表单 + 变更预览 + 底部主提交按钮），横幅/终端推送入口直达 Step 2 且可「更改分支」；P2 按 `(actor, source, target)` 隔离创建草稿与 `deleteSource`；P4 禁用无效比较的继续与提交并拦截回车提交（不污染撤销栈），同源同目标直达原 MR，同源不同目标展示非阻塞提醒；自动预填可编辑标题并实现 `Draft:` 前缀与草稿开关双向联动（就绪时自动去前缀）；发起页支持选择经办人。 | 非 git-reference 全部单测 + `pull-requests-smoke.cjs` + `command-undo-smoke.cjs` + `startup-smoke.cjs` 共 322/322 全通过（含手机 `390×844` 按钮顺序与零横向溢出、UTF-8 与 `git diff --check` 通过） | S1/S2/P1 详情页闭环、活动流去重、视图提交倒序、文档同步及全量回归在 T1.4 收口 |
 
 ## 5. 审核、补证、复议与升级修复登记
 
