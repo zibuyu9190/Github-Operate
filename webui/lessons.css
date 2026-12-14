@@ -9,12 +9,17 @@
 .lesson-complete .lesson-badge { color: #126240; background: #d8f4e4; }
 .lesson-toggle { margin-left: auto; font-size: 12px; color: #60746f; }
 .lesson-guide[open] .lesson-toggle { display: none; }
-.lesson-body { border-top: 1px solid #dce8e5; padding: 14px; max-height: 360px; overflow: auto; }
-/* 展开参考答案或提交详情时让页面滚动，为提交图和文件区保留空间。 */
-body:has(.visual-panel > details[open]) { height: auto; min-height: 100vh; overflow: auto; }
-.workbench:has(.visual-panel > details[open]) { flex: none; min-height: calc(100vh - 60px); }
-.visual-panel:has(> details[open]) { flex: none; }
-.visual-panel:has(> details[open]) .graph-stage { flex: none; height: min(260px, 65dvh); }
+.lesson-body { border-top: 1px solid #dce8e5; padding: 12px 14px; max-height: min(260px, 32vh); overflow: auto; }
+/* 同时展开参考答案与提交详情时各自收缩高度，确保纵向提交图始终保留清晰可视区。 */
+.visual-panel:has(#lesson-guide[open]):has(#commit-detail[open]) .lesson-body { max-height: min(150px, 19vh); }
+.visual-panel:has(#lesson-guide[open]):has(#commit-detail[open]) #commit-content { max-height: min(140px, 18vh); }
+/* 仅在上下堆叠或矮屏时，展开参考答案或提交详情才允许整页滚动，保留提交图高度；三栏桌面由左栏内部滚动。 */
+@media (max-width: 1199px), (max-height: 760px) {
+  body:has(.visual-panel > details[open]) { height: auto; min-height: 100vh; overflow: auto; }
+  .workbench:has(.visual-panel > details[open]) { flex: none; min-height: calc(100vh - 60px); }
+  .visual-panel:has(> details[open]) { flex: none; }
+  .visual-panel:has(> details[open]) .graph-stage { flex: none; height: min(260px, 65dvh); }
+}
 .lesson-body h3 { margin: 16px 0 8px; font-size: 13px; }
 .lesson-goal { margin: 0 0 12px; line-height: 1.7; font-weight: 600; }
 .lesson-route-bar { display: flex; align-items: center; gap: 12px; }

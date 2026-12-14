@@ -209,7 +209,7 @@
         return item;
       };
 
-      this.trigger = button('⛶ 放大查看', '放大查看提交图', () => this.open());
+      this.trigger = button('⛶ 放大', '放大查看提交图', () => this.open());
       this.trigger.id = 'graph-expand';
       this.trigger.setAttribute('aria-haspopup', 'dialog');
       this.trigger.setAttribute('aria-controls', 'graph-viewer');
@@ -269,10 +269,12 @@
       stage.setAttribute('aria-controls', this.dialog.id);
       stage.addEventListener('click', event => {
         if (this.dialog.open || window.getSelection()?.toString()) return;
+        // 点击提交行用于在主视图选中并查看快照，不误弹放大窗口；点击空白画布或放大按钮才打开大图。
+        if (event.target.closest?.('.commit-node')) return;
         // 只在画布可见区域内触发放大。
         const rect = stage.getBoundingClientRect();
         if (event.clientX >= rect.left + stage.clientWidth || event.clientY >= rect.top + stage.clientHeight) return;
-        this.open(Boolean(event.target.closest('.commit-node')));
+        this.open(false);
       });
       stage.addEventListener('keydown', event => {
         if (event.target !== stage || !['Enter', ' '].includes(event.key) || this.dialog.open) return;
@@ -281,7 +283,7 @@
       });
 
       const caption = stage.querySelector('.canvas-caption');
-      if (caption) caption.textContent = '点击提交图放大查看 · 点击节点查看快照';
+      if (caption) caption.textContent = '新提交在上 · 点击提交行看快照 · 点击空白或右上角放大查看';
 
       this.dialog.addEventListener('click', event => {
         if (event.target !== this.dialog) return;
@@ -345,6 +347,7 @@
       document.body.classList.remove('graph-viewer-open');
       if (this.previous.fitted) this.graph.fit();
       else this.graph.setZoom(this.previous.zoom);
+      this.graph.draw(this.readContext().state);
       const focus = this.previous.focus?.isConnected ? this.previous.focus : this.trigger;
       focus.focus({ preventScroll: true });
     }

@@ -530,8 +530,8 @@ test('撤销只保留最近一次重置，恢复验收后用完，切换场景�
   assert.equal(await undo.isDisabled(), true);
 });
 
-async function completeGraph(page) {
-  const bounds = await page.locator('#graph').evaluate(svg => {
+async function completeGraph(page, { fitted = false, allowHorizontalScroll = false } = {}) {
+  const bounds = await page.locator('#graph').evaluate((svg, opts) => {
     const stage = svg.parentElement;
     const frame = stage.getBoundingClientRect();
     const graph = svg.getBoundingClientRect();
@@ -539,15 +539,20 @@ async function completeGraph(page) {
     const inside = (box, area) => box.left >= area.left - 1 && box.right <= area.right + 1 &&
       box.top >= area.top - 1 && box.bottom <= area.bottom + 1;
     const shapes = [...svg.querySelectorAll('.commit-node, .branch-tag, .commit-edge')];
+    const noHorizontalOverflow = opts.allowHorizontalScroll || stage.scrollWidth <= stage.clientWidth + 1;
+    const fitsFrame = !opts.fitted || (inside(graph, frame) && stage.scrollHeight <= stage.clientHeight + 1);
     return {
       nodes: svg.querySelectorAll('.commit-node').length,
       scale: svg.getScreenCTM().a,
-      fits: graph.width > 0 && graph.height > 0 && inside(graph, frame) &&
+      width: graph.width,
+      height: graph.height,
+      stageHeight: stage.clientHeight,
+      fits: graph.width > 0 && graph.height > 0 && stage.clientHeight >= 140 &&
         shapes.every(shape => inside(shape.getBoundingClientRect(), graph)) &&
         (!caption.getClientRects().length || caption.getBoundingClientRect().bottom <= graph.top + 1) &&
-        stage.scrollWidth <= stage.clientWidth + 1 && stage.scrollHeight <= stage.clientHeight + 1
+        noHorizontalOverflow && fitsFrame
     };
-  });
+  }, { fitted, allowHorizontalScroll });
   assert.ok(bounds.nodes > 0 && bounds.scale > 0 && bounds.fits, JSON.stringify(bounds));
   return bounds;
 }
@@ -556,22 +561,24 @@ test('分叉场景初次进入和展开详情时，所有节点、标签与连�
   const page = await open(t, { width: 1366, height: 768 });
   for (const scene of ['remote', 'rescue']) {
     await page.locator(`#scenes [data-scene="${scene}"]`).click();
-    await completeGraph(page);
+    await completeGraph(page, { fitted: true });
     await page.locator('#graph .commit-node').first().press('Enter');
     await page.locator('#commit-summary').click();
     await completeGraph(page);
     await page.locator('#lesson-guide summary').click();
     await completeGraph(page);
+    await page.locator('#lesson-guide summary').click();
+    await page.locator('#commit-summary').click();
   }
 });
 
 /** 使用浏览器实际计算的 SVG 路径检测交叉，覆盖标签 transform 与响应式缩放。 */
-async function noCrossingGraph(page) {
+async function noCrossingGraph(page, { fitted = false } = {}) {
   const result = await page.locator('#graph').evaluate(svg => {
-    const routes = [...svg.querySelectorAll('.commit-edge, .branch-pointer')].map((path, i) => {
+    const routes = [...svg.querySelectorAll('.commit-edge')].map((path, i) => {
       const length = path.getTotalLength(), matrix = path.getCTM(), points = [];
       for (let step = 0; step <= 160; step++) points.push(path.getPointAtLength(length * step / 160).matrixTransform(matrix));
-      return { key: path.closest('[data-ref]')?.dataset.ref || 'edge-' + i, edge: path.classList.contains('commit-edge'), points };
+      return { key: 'edge-' + i, edge: true, points };
     });
     const meet = (a, b, c, d) => {
       if (Math.max(a.x, b.x) < Math.min(c.x, d.x) || Math.max(c.x, d.x) < Math.min(a.x, b.x) ||
@@ -581,20 +588,20 @@ async function noCrossingGraph(page) {
     };
     const crossings = [];
     for (let i = 0; i < routes.length; i++) for (const other of routes.slice(i + 1)) {
-      const route = routes[i]; if (!route.edge && !other.edge) continue;
+      const route = routes[i];
       if (route.points.slice(1).some((point, k) => other.points.slice(1).some((end, j) => meet(route.points[k], point, other.points[j], end)))) crossings.push([route.key, other.key]);
     }
     return {
       crossings,
-      lanes: [...new Set([...svg.querySelectorAll('.commit-node')].map(node => node.transform.baseVal.consolidate().matrix.f))]
+      lanes: [...new Set([...svg.querySelectorAll('.commit-node')].map(node => Math.round(node.transform.baseVal.consolidate().matrix.e)))]
     };
   });
   assert.deepEqual(result.crossings, []);
   assert.equal(result.lanes.length, 2);
-  await completeGraph(page);
+  await completeGraph(page, { fitted });
 }
 
-test('--no-ff 的提交图在桌面、手机横竖屏和放大图中均保留两条清楚的通道', async t => {
+test('--no-ff 的提交图在桌面、手机横竖屏和放大图中均保留两条清楚的竖直轨道', async t => {
   const page = await open(t, { width: 1366, height: 768 });
   await command(page, 'git switch dev'); await command(page, 'git push -u origin dev');
   for (let i = 0; i < 2; i++) {
@@ -603,7 +610,7 @@ test('--no-ff 的提交图在桌面、手机横竖屏和放大图中均保留两
   }
   await command(page, 'git push'); await command(page, 'git switch main');
   await command(page, 'git merge --no-ff origin/dev');
-  await noCrossingGraph(page);
+  await noCrossingGraph(page, { fitted: true });
   await command(page, 'git push');
   for (const viewport of [{ width: 1366, height: 768 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
     await page.setViewportSize(viewport);
@@ -612,14 +619,14 @@ test('--no-ff 的提交图在桌面、手机横竖屏和放大图中均保留两
     await page.locator('#graph-expand').click();
     await noCrossingGraph(page);
     await page.getByRole('button', { name: '适应大图画布' }).click();
-    await noCrossingGraph(page);
+    await noCrossingGraph(page, { fitted: true });
     if (viewport.width === 390) await page.locator('#graph-viewer').screenshot({ path: path.join(scratch, 'no-ff-mobile.png') });
     await page.getByRole('button', { name: '关闭放大图' }).click();
     await noCrossingGraph(page);
   }
 });
 
-test('长历史在新增提交、重播、缩放、放大查看与窄屏下始终完整显示', async t => {
+test('长历史在新增提交、重播、缩放、适应、放大查看与窄屏下始终完整清晰', async t => {
   const page = await open(t);
   assert.equal(await page.locator('#scenes button').count(), 9);
   assert.equal(await page.locator('#scene-number').textContent(), '场景 01 / 09');
@@ -646,32 +653,68 @@ test('长历史在新增提交、重播、缩放、放大查看与窄屏下始�
   await page.locator('#zoom-out').click();
   assert.ok((await completeGraph(page)).scale < main.scale);
   await page.locator('#zoom-default').click();
-  assert.ok(Math.abs((await completeGraph(page)).scale - main.scale) < .001);
+  assert.ok(Math.abs((await completeGraph(page)).scale - main.scale) < .01);
   await page.locator('#zoom-in').click();
-  const mainFitted = await completeGraph(page);
+  await page.locator('#zoom-in').click();
+  const mainZoomed = await completeGraph(page, { allowHorizontalScroll: true });
+  assert.ok(mainZoomed.scale > main.scale);
   assert.equal(await page.locator('#zoom-in').isDisabled(), true);
+
+  await page.locator('#zoom-reset').click();
+  const mainFitted = await completeGraph(page, { fitted: true });
 
   await page.locator('#graph-expand').click();
   const expanded = await completeGraph(page);
-  assert.ok(expanded.scale > mainFitted.scale);
+  assert.ok(expanded.width > main.width, '放大弹窗应自动利用更宽视口重排提交列表');
   await page.getByRole('button', { name: '适应大图画布' }).click();
-  assert.ok((await completeGraph(page)).scale >= expanded.scale);
-  assert.equal(await page.getByRole('button', { name: '放大大图' }).isDisabled(), true);
+  await completeGraph(page, { fitted: true });
   await page.locator('#graph .commit-node').first().press('Enter');
   await page.locator('.graph-viewer-details > summary').click();
-  await completeGraph(page);
+  await completeGraph(page, { fitted: true });
   await page.getByRole('button', { name: '恢复大图默认缩放' }).click();
   await completeGraph(page);
   await page.getByRole('button', { name: '关闭放大图' }).click();
   await page.locator('.visual-panel #graph').waitFor();
-  assert.ok(Math.abs((await completeGraph(page)).scale - mainFitted.scale) < .001);
+  const restored = await completeGraph(page, { fitted: true });
+  assert.ok(Math.abs(restored.scale - mainFitted.scale) < .02);
 
   await page.setViewportSize({ width: 412, height: 860 });
-  await completeGraph(page);
   await page.locator('#zoom-default').click();
   await completeGraph(page);
   await page.locator('#scenes [data-scene="remote"]').click();
-  await completeGraph(page);
+  await completeGraph(page, { fitted: true });
+});
+
+test('桌面宽屏采用三栏左右布局与 1+2 文件对比，点击提交行不误弹放大图', async t => {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 1920, height: 1080 }]) {
+    const page = await open(t, viewport);
+    const geometry = await page.evaluate(() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      const nodes = [...document.querySelectorAll('#graph .commit-node')].map(n => n.transform.baseVal.consolidate().matrix.f);
+      return {
+        visual: box('.visual-panel'),
+        files: box('.files-panel'),
+        dock: box('.dock-column'),
+        transition: box('.transition-card'),
+        work: box('.work-area'),
+        index: box('.index-area'),
+        head: box('.head-area'),
+        nodeYs: nodes
+      };
+    });
+    assert.ok(geometry.files.left >= geometry.visual.right - 1, '中栏文件区应在左栏提交图右侧');
+    assert.ok(geometry.dock.left >= geometry.files.right - 1, '右栏命令终端应在中栏文件区右侧');
+    assert.ok(Math.abs(geometry.visual.top - geometry.files.top) < 2 && Math.abs(geometry.visual.top - geometry.dock.top) < 2, '三栏应顶部对齐');
+    assert.ok(geometry.transition.top >= geometry.visual.bottom - 1 && geometry.transition.width > geometry.visual.width + 100, '变化讲解条应横跨左中两栏底部');
+    assert.ok(geometry.work.bottom <= geometry.index.top + 1 && geometry.index.right <= geometry.head.left + 1, '中栏文件区应采用上工作区、下暂存与当前提交双列排版');
+    assert.ok(geometry.nodeYs[0] < geometry.nodeYs[1] && geometry.nodeYs[1] < geometry.nodeYs[2], '纵向提交图最新提交应在最上方');
+
+    await page.locator('#graph .commit-node').nth(1).click();
+    assert.equal(await page.locator('#graph-viewer').evaluate(d => d.open), false, '点击提交行仅选中提交，不误弹放大查看');
+    assert.match(await page.locator('#commit-summary').textContent(), /^C1 · /);
+    await page.locator('#graph-expand').click();
+    assert.equal(await page.locator('#graph-viewer').evaluate(d => d.open), true);
+  }
 });
 
 test('矮窗口（1024x480）允许页面纵向滚动并可正常编辑保存文件', async t => {

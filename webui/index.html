@@ -50,7 +50,7 @@
   </header>
 
   <main class="workbench" aria-labelledby="scene-title">
-    <!-- 左侧主舞台：提交关系图 + 变化讲解条 + 文件与三区对比 -->
+    <!-- 左侧与中间主舞台：纵向提交历史图 + 文件与三区对比 + 底部变化讲解条 -->
     <div class="stage-column">
       <section class="panel visual-panel" aria-labelledby="graph-title">
         <div class="panel-heading graph-header">
@@ -61,10 +61,10 @@
           </div>
           <div class="graph-controls">
             <div class="graph-legend" aria-label="图例">
-              <span><i class="legend-node current"></i>当前提交</span>
-              <span><i class="legend-node"></i>本地提交</span>
+              <span><i class="legend-node current"></i>HEAD</span>
+              <span><i class="legend-node"></i>本地</span>
               <span><i class="legend-node remote"></i>仅远程</span>
-              <span><i class="legend-dash"></i>无引用历史</span>
+              <span><i class="legend-dash"></i>无引用</span>
             </div>
             <div class="graph-tools">
               <button class="icon-button" id="zoom-out" aria-label="缩小关系图" title="缩小">−</button>
@@ -76,8 +76,8 @@
         </div>
 
         <div class="graph-stage" id="graph-stage">
-          <svg id="graph" role="group" aria-label="Git 提交关系图"></svg>
-          <span class="canvas-caption" id="graph-title">点击提交节点可查看快照 · 箭头指向父提交</span>
+          <svg id="graph" role="group" aria-label="Git 纵向提交关系图"></svg>
+          <span class="canvas-caption" id="graph-title">新提交在上 · 点击提交行查看快照</span>
         </div>
 
         <details class="commit-detail" id="commit-detail">

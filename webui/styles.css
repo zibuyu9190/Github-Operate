@@ -314,22 +314,23 @@ kbd {
   color: var(--muted);
 }
 
-/* ==================== 主工作台分栏网格 ==================== */
+/* ==================== 主工作台三栏分栏网格（左提交图 + 中文件三区 + 右终端） ==================== */
 .workbench {
   flex: 1;
   min-height: 0;
   width: 100%;
-  padding: 12px 8px 12px 16px;
+  padding: 10px 8px 10px 12px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 400px;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) 396px;
+  gap: 10px;
 }
 
 .stage-column {
   min-width: 0;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(340px, 0.94fr) minmax(380px, 1.06fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   gap: 10px;
 }
 
@@ -384,23 +385,29 @@ kbd {
   background: #10b981;
 }
 
-/* ==================== 左上：提交关系图面板 ==================== */
+/* ==================== 左栏：纵向提交历史图面板（IDEA / VS Code 风格） ==================== */
 .visual-panel {
-  flex: 1.15;
-  min-height: 200px;
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
 .graph-header {
-  height: 44px;
+  height: auto;
+  padding: 8px 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
   background: #fafbfc;
 }
 
 .scene-banner {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -414,14 +421,14 @@ kbd {
 }
 
 .scene-banner h1 {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 700;
   color: var(--ink);
   white-space: nowrap;
 }
 
 .scene-banner p {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -431,83 +438,110 @@ kbd {
 .graph-controls {
   display: flex;
   align-items: center;
-  gap: 14px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   flex: none;
 }
 
 .graph-legend {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 10px;
 }
 
 .graph-legend > span {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   white-space: nowrap;
 }
 
 .legend-node {
   display: inline-block;
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: #38bdf8;
-  border: 1px solid rgba(15, 23, 42, 0.15);
+  background: #2563eb;
+  border: 1px solid rgba(15, 23, 42, 0.14);
 }
 
 .legend-node.current {
-  background: #34d399;
+  background: #10b981;
 }
 
 .legend-node.remote {
-  background: #c4b5fd;
+  background: #8b5cf6;
 }
 
 .legend-dash {
-  width: 12px;
+  width: 11px;
   border-top: 2px dashed #94a3b8;
 }
 
 .graph-tools {
   display: flex;
+  align-items: center;
   gap: 4px;
+  margin-left: auto;
+}
+
+.graph-tools .icon-button,
+.graph-tools .graph-viewer-button {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11px;
+  border-radius: 5px;
 }
 
 .graph-stage {
   flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
-  overflow: hidden;
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  overflow: auto;
+  scrollbar-gutter: stable;
   position: relative;
-  background-color: #f8fafc;
-  background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
-  background-size: 18px 18px;
+  background: #ffffff;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.graph-stage.is-fitted {
+  overflow: hidden;
+  scrollbar-gutter: auto;
 }
 
 .graph-stage svg {
   display: block;
-  grid-row: 2;
-  place-self: center;
-  width: 100%;
-  height: 100%;
+  flex: none;
+  align-self: flex-start;
   min-width: 0;
   min-height: 0;
 }
 
+.graph-stage.is-fitted svg {
+  flex: 1 1 0;
+  align-self: stretch;
+  width: 100%;
+  height: 100%;
+}
+
 .canvas-caption {
-  grid-row: 1;
-  justify-self: start;
-  margin: 8px 12px 0;
+  order: -1;
+  flex: none;
+  position: sticky;
+  top: 0;
+  z-index: 2;
   color: #64748b;
-  font-size: 10px;
-  background: rgba(248, 250, 252, 0.85);
-  padding: 2px 6px;
-  border-radius: 4px;
+  font-size: 10.5px;
+  background: #f8fafc;
+  border-bottom: 1px solid #edf2f7;
+  padding: 4px 12px;
   pointer-events: none;
 }
 
@@ -554,15 +588,17 @@ kbd {
   margin: 0;
 }
 
-/* ==================== 左中：命令变化讲解条 ==================== */
+/* ==================== 左中底部通栏：命令变化讲解条 ==================== */
 .transition-card {
+  grid-column: 1 / -1;
+  grid-row: 2;
   flex: none;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   background: #f0fdf4;
   border: 1px solid #bbf7d0;
-  padding: 8px 14px;
+  padding: 7px 12px;
   border-radius: 9px;
 }
 
@@ -631,22 +667,19 @@ kbd {
   animation: flow-highlight 1s ease both;
 }
 
-/* ==================== 左下：文件与三个区域面板 ==================== */
+/* ==================== 中栏：文件与三个区域面板 ==================== */
 .files-panel {
-  flex: 1.08;
-  min-height: 215px;
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
-/* 处于合并/变基/撤回冲突时自动重分配左侧上下高度，给三方版本对比与工作区编辑留足空间 */
+/* 处于合并/变基/撤回冲突时轻微放宽中栏比重并给出暖色讲解条提示，左侧提交图仍保持整高可见 */
 .stage-column:has(#conflict-panel:not([hidden])) {
-  gap: 8px;
-}
-
-.stage-column:has(#conflict-panel:not([hidden])) .visual-panel {
-  flex: 0.72;
-  min-height: 175px;
+  grid-template-columns: minmax(300px, 0.85fr) minmax(410px, 1.15fr);
 }
 
 .stage-column:has(#conflict-panel:not([hidden])) .transition-card {
@@ -668,20 +701,20 @@ kbd {
   color: #b45309;
 }
 
-.stage-column:has(#conflict-panel:not([hidden])) .files-panel {
-  flex: 1.55;
-  min-height: 335px;
-}
-
 .files-panel:has(#conflict-panel:not([hidden])) .work-diff {
   display: none;
+}
+
+.files-panel:has(#conflict-panel:not([hidden])) .areas {
+  grid-template-rows: minmax(140px, 1.35fr) minmax(105px, 0.85fr);
 }
 
 .files-heading {
   min-height: 40px;
   height: auto;
-  padding-top: 5px;
-  padding-bottom: 5px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 6px 12px;
   background: #fafbfc;
 }
 
@@ -809,8 +842,12 @@ kbd {
 
 .conflict-versions {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.conflict-card.base-card {
+  grid-column: 1 / -1;
 }
 
 .conflict-card {
@@ -924,11 +961,17 @@ kbd {
   scrollbar-width: thin;
 }
 
+.conflict-card.base-card pre {
+  max-height: 52px;
+}
+
+/* 三栏桌面中栏采用上主下双（1+2）网格：工作区享有整栏宽度，暂存区与 HEAD 左右对照 */
 .areas {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1.15fr 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(150px, 1.15fr) minmax(130px, 1fr);
 }
 
 .area {
@@ -938,6 +981,25 @@ kbd {
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--line-soft);
+}
+
+.work-area {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  border-right: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.index-area {
+  grid-column: 1;
+  grid-row: 2;
+  border-right: 1px solid var(--line-soft);
+}
+
+.head-area {
+  grid-column: 2;
+  grid-row: 2;
+  border-right: 0;
 }
 
 .area:last-child {
@@ -1302,11 +1364,15 @@ kbd {
   color: #94a3b8;
 }
 
-/* ==================== SVG 图形元素样式 ==================== */
+/* ==================== SVG 纵向提交历史图样式（IDEA / VS Code 风格） ==================== */
+.commit-row-divider {
+  stroke: #f1f5f9;
+  stroke-width: 1;
+}
+
 .commit-edge {
   fill: none;
-  stroke: #475569;
-  stroke-width: 2.2;
+  stroke-width: 2.1;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -1315,60 +1381,165 @@ kbd {
   cursor: pointer;
 }
 
-.commit-node circle {
-  stroke: #0f172a;
-  stroke-width: 2;
-  transition: stroke-width 0.15s ease;
+.commit-row-bg {
+  fill: transparent;
+  transition: fill 0.12s ease;
 }
 
-.commit-node text {
-  fill: #0f172a;
-  font: 700 11.5px var(--mono);
+.commit-row-accent {
+  fill: transparent;
+  transition: fill 0.12s ease;
+}
+
+.commit-node:hover .commit-row-bg {
+  fill: #f8fafc;
+}
+
+.commit-node.is-head .commit-row-bg {
+  fill: rgba(16, 185, 129, 0.06);
+}
+
+.commit-node.is-head .commit-row-accent {
+  fill: rgba(16, 185, 129, 0.5);
+}
+
+.commit-node.node-selected .commit-row-bg {
+  fill: #ecfdf5;
+}
+
+.commit-node.node-selected .commit-row-accent {
+  fill: #0d9488;
+}
+
+.commit-node:focus {
+  outline: none;
+}
+
+.commit-node:focus-visible .commit-row-bg {
+  fill: #f0fdfa;
+  stroke: #0d9488;
+  stroke-width: 1.4;
+}
+
+.commit-dot {
+  transition: stroke-width 0.12s ease;
+}
+
+.commit-node:hover .commit-dot,
+.commit-node.node-selected .commit-dot {
+  stroke-width: 2.8;
+}
+
+.commit-id-bg {
+  fill: #f1f5f9;
+  stroke: #e2e8f0;
+  stroke-width: 1;
+}
+
+.commit-node.is-head .commit-id-bg {
+  fill: #d1fae5;
+  stroke: #6ee7b7;
+}
+
+.commit-node.remote-only .commit-id-bg {
+  fill: #ede9fe;
+  stroke: #c4b5fd;
+}
+
+.commit-id-text {
+  fill: #475569;
+  font: 700 10.5px var(--mono);
   pointer-events: none;
+}
+
+.commit-node.is-head .commit-id-text {
+  fill: #065f46;
+}
+
+.commit-node.remote-only .commit-id-text {
+  fill: #5b21b6;
+}
+
+.commit-msg {
+  fill: #1e293b;
+  font: 500 12px var(--sans);
+  pointer-events: none;
+}
+
+.commit-node.is-head .commit-msg {
+  fill: #0f172a;
+  font-weight: 700;
+}
+
+.commit-node .remote-badge-bg {
+  fill: #f5f3ff;
+  stroke: #c4b5fd;
+  stroke-width: 1;
 }
 
 .commit-node .node-hash {
   font: 600 9.5px var(--mono);
   fill: #6d28d9;
+  pointer-events: none;
 }
 
 .commit-node.orphan {
-  opacity: 0.42;
+  opacity: 0.48;
 }
 
-.commit-node.orphan circle {
-  stroke-dasharray: 4 3;
+.commit-node.orphan .commit-dot {
+  stroke-dasharray: 2.5 2;
 }
 
 .commit-node.remote-only {
-  opacity: 0.9;
-}
-
-.branch-tag text {
-  fill: #0f172a;
-  font: 600 11px var(--mono);
+  opacity: 0.94;
 }
 
 .branch-tag rect {
-  stroke: #0f172a;
-  stroke-width: 1.4;
+  stroke-width: 1.1;
 }
 
-.branch-pointer {
-  fill: none;
-  stroke: #94a3b8;
-  stroke-width: 1.6;
-  stroke-linecap: round;
+.branch-tag .head-pill-bg {
+  stroke: none;
 }
 
 .branch-tag .head-caption {
   font: 700 8.5px var(--mono);
+  fill: #ffffff;
+  letter-spacing: 0.3px;
+  pointer-events: none;
+}
+
+.branch-tag .branch-label-text {
+  fill: #0f172a;
+  font: 600 10.5px var(--mono);
+  pointer-events: none;
+}
+
+.branch-tag.tag-local.is-active .branch-label-text,
+.branch-tag.tag-head .branch-label-text {
   fill: #064e3b;
-  letter-spacing: 0.4px;
+  font-weight: 700;
+}
+
+.branch-tag.tag-local:not(.is-active) .branch-label-text {
+  fill: #0369a1;
+}
+
+.branch-tag.tag-tag .branch-label-text {
+  fill: #92400e;
+}
+
+.branch-tag.tag-tracking .branch-label-text {
+  fill: #334155;
+}
+
+.branch-tag.tag-remote .branch-label-text {
+  fill: #5b21b6;
 }
 
 .new-node {
-  animation: node-appear 0.55s ease-out both;
+  animation: node-appear 0.45s ease-out both;
 }
 
 .graph-stage.replaying {
@@ -1378,20 +1549,6 @@ kbd {
 /* 倒计时只描述前后图形的停留时间，图形切换仍使用正常动画速度。 */
 .replay-status {
   font-weight: 600;
-}
-
-.commit-node:focus {
-  outline: none;
-}
-
-.commit-node:focus circle,
-.node-selected circle {
-  stroke: #0f172a;
-  stroke-width: 3.5;
-}
-
-.commit-node:hover circle {
-  stroke-width: 3;
 }
 
 .file-flowing .work-area {
@@ -1409,7 +1566,7 @@ kbd {
 @keyframes node-appear {
   from {
     opacity: 0;
-    translate: 0 -12px;
+    translate: 0 -4px;
   }
   to {
     opacity: 1;
@@ -1653,6 +1810,12 @@ dialog > p {
 }
 
 /* ==================== 响应式适配 ==================== */
+@media (max-width: 1599px) {
+  .workbench {
+    grid-template-columns: minmax(0, 1fr) 368px;
+  }
+}
+
 @media (max-height: 760px) {
   body {
     height: auto;
@@ -1663,29 +1826,89 @@ dialog > p {
     flex: none;
   }
   .visual-panel {
-    min-height: 280px;
+    min-height: 440px;
   }
   .files-panel {
-    min-height: 360px;
-  }
-  .stage-column:has(#conflict-panel:not([hidden])) .files-panel {
     min-height: 460px;
   }
   .area {
-    min-height: 170px;
+    min-height: 150px;
   }
   .command-panel {
-    min-height: 440px;
+    min-height: 460px;
   }
 }
 
-@media (max-width: 1180px) {
+/* 窄桌面（< 1200px）三栏横向不足，优雅回退为「左主舞台上下排 + 右命令终端」双栏 */
+@media (max-width: 1199px) {
   .brand-text small,
   .scene-banner p {
     display: none;
   }
   .workbench {
     grid-template-columns: minmax(0, 1fr) 350px;
+  }
+  .stage-column {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .visual-panel,
+  .files-panel,
+  .transition-card {
+    grid-column: auto;
+    grid-row: auto;
+  }
+  .visual-panel {
+    flex: 1.05;
+    min-height: 240px;
+  }
+  .files-panel {
+    flex: 1.1;
+    min-height: 250px;
+  }
+  .stage-column:has(#conflict-panel:not([hidden])) .visual-panel {
+    flex: 0.78;
+    min-height: 190px;
+  }
+  .stage-column:has(#conflict-panel:not([hidden])) .files-panel {
+    flex: 1.5;
+    min-height: 335px;
+  }
+  .areas {
+    grid-template-columns: 1.15fr 1fr 1fr;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .work-area,
+  .index-area,
+  .head-area {
+    grid-column: auto;
+    grid-row: auto;
+  }
+  .work-area {
+    border-right: 1px solid var(--line-soft);
+    border-bottom: 0;
+  }
+  .conflict-versions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .conflict-card.base-card {
+    grid-column: auto;
+  }
+  .conflict-card.base-card pre {
+    max-height: 76px;
+  }
+}
+
+@media (max-width: 1199px) and (max-height: 760px) {
+  .visual-panel {
+    min-height: 260px;
+  }
+  .files-panel {
+    min-height: 360px;
+  }
+  .stage-column:has(#conflict-panel:not([hidden])) .files-panel {
+    min-height: 460px;
   }
 }
 
@@ -1718,8 +1941,6 @@ dialog > p {
   .graph-header {
     height: auto;
     min-height: 44px;
-    flex-wrap: wrap;
-    gap: 6px;
     padding-block: 6px;
   }
   .graph-legend {
@@ -1763,6 +1984,7 @@ dialog > p {
   }
   .areas {
     grid-template-columns: 1fr;
+    grid-template-rows: auto;
   }
   .area {
     border-right: 0;
@@ -1799,6 +2021,8 @@ dialog > p {
   .transition-card,
   .command-panel,
   .files-panel {
+    grid-column: auto;
+    grid-row: auto;
     min-width: 0;
   }
   .visual-panel {
