@@ -29,7 +29,9 @@
   const lineName = (side, number) => (side === 'old' ? '旧行 ' : '新行 ') + number;
   const strategyLabel = value => ({ merge: '合并提交', squash: '压缩合并', rebase: '变基合并', external: '通过其他路径合入' })[value] || value;
   const DRAFT_PREFIX = /^\s*(?:Draft:|\[Draft\]|\(Draft\))\s*/i;
-  const stripDraftPrefix = value => String(value || '').replace(DRAFT_PREFIX, '').trim();
+  // 连续草稿前缀（如 Draft: Draft: Order）须一次剥离，防止取消草稿后残留前缀在重绘时重新触发勾选。
+  const DRAFT_PREFIXES = /^(?:\s*(?:Draft:|\[Draft\]|\(Draft\))\s*)+/i;
+  const stripDraftPrefix = value => String(value || '').replace(DRAFT_PREFIXES, '').trim();
   const formatBranchTitle = branch => String(branch || '').replace(/[-_/]+/g, ' ').trim();
   const suggestTitle = (preview, source) => {
     const first = preview?.commits?.find(commit => commit?.message?.trim());

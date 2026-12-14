@@ -1185,6 +1185,62 @@ test('T1.3 返修回归（A1-03/A1-06/A1-07）：390px 长输入不溢出、取�
   assert.equal((await state(page)).pullRequests.requests[0].draft, false);
   await close(page);
 
+  // A1-06（第 3 轮）：重复前缀 Draft: Draft: Order 取消草稿后，直接创建、切预览再创建、改目标再切回创建三条路径均保持标题与开放状态一致
+  const setupRepeatedDraft = async () => {
+    const p = await open(t, { width: 390, height: 844 });
+    await command(p, 'git switch dev');
+    await command(p, 'git switch -c feature-order');
+    await p.locator('#file-editor').fill('重复草稿前缀测试\n');
+    for (const text of ['git add hello.txt', 'git commit -m "Draft: Draft: Order"', 'git push -u origin feature-order']) await command(p, text);
+    await p.locator('.terminal-mr-shortcut').last().locator('.terminal-mr-btn').click();
+    assert.equal(await p.locator('#pr-create-title').inputValue(), 'Draft: Draft: Order');
+    assert.equal(await p.locator('#pr-create-draft').isChecked(), true);
+    await p.locator('#pr-create-draft').uncheck();
+    assert.equal(await p.locator('#pr-create-title').inputValue(), 'Order');
+    assert.equal(await p.locator('#pr-create-draft').isChecked(), false);
+    return p;
+  };
+  const assertReadyOrderCreated = async p => {
+    await p.locator('#pr-create-submit').click();
+    assert.equal(await p.locator('#pr-detail').isVisible(), true);
+    assert.match(await p.locator('#pr-request-title').textContent(), /^Order !1$/);
+    assert.equal(await p.locator('.pr-meta .pr-status.open').textContent(), '开放');
+    const created = (await state(p)).pullRequests.requests[0];
+    assert.equal(created.title, 'Order');
+    assert.equal(created.draft, false);
+  };
+
+  // 路径 1：取消草稿后直接创建
+  const pDirect = await setupRepeatedDraft();
+  await assertReadyOrderCreated(pDirect);
+
+  // 路径 2：取消草稿后切换「提交（1）」预览再创建
+  const pPreview = await setupRepeatedDraft();
+  await pPreview.locator('#pr-create-preview').getByRole('button', { name: '提交（1）' }).click();
+  assert.equal(await pPreview.locator('#pr-create-title').inputValue(), 'Order');
+  assert.equal(await pPreview.locator('#pr-create-draft').isChecked(), false);
+  await assertReadyOrderCreated(pPreview);
+
+  // 路径 3：取消草稿后「更改分支」将目标从 dev 切至 main 再切回 dev 并继续创建，且验证仅填连续前缀时禁用提交
+  const pReturn = await setupRepeatedDraft();
+  await pReturn.locator('#pr-change-branches').click();
+  await pReturn.locator('#pr-target').selectOption('main');
+  await pReturn.locator('#pr-target').selectOption('dev');
+  await pReturn.locator('#pr-compare-continue').click();
+  assert.equal(await pReturn.locator('#pr-create-title').inputValue(), 'Order');
+  assert.equal(await pReturn.locator('#pr-create-draft').isChecked(), false);
+  await assertReadyOrderCreated(pReturn);
+
+  // 仅填重复草稿前缀 Draft: [Draft] 时正文为空，禁用提交且不污染撤销
+  const pEmpty = await setupRepeatedDraft();
+  const undoEmptyBefore = await pEmpty.locator('#pr-undo').getAttribute('title');
+  await pEmpty.locator('#pr-create-title').fill('Draft: [Draft] ');
+  assert.equal(await pEmpty.locator('#pr-create-draft').isChecked(), true);
+  assert.equal(await pEmpty.locator('#pr-create-submit').isDisabled(), true);
+  await pEmpty.locator('#pr-create-title').press('Enter');
+  assert.equal(await pEmpty.locator('#pr-undo').getAttribute('title'), undoEmptyBefore);
+  assert.equal((await state(pEmpty)).pullRequests.requests.length, 0);
+
   // A1-07 & A1-03：推送 56 字符合法长分支，同时验证 160/153 字符加去草稿前缀及 390px 填写步与比较步零溢出
   const longBranch = 'f' + 'x'.repeat(55);
   await command(page, 'git switch dev');
