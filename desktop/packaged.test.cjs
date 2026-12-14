@@ -98,9 +98,10 @@ test('桌面成品可离线提交、撤销、复制及审核，重新打开回�
   await page.locator('#pr-new').click();
   await page.locator('#pr-source').selectOption('desktop-pr');
   await page.locator('#pr-target').selectOption('dev');
+  await page.locator('#pr-compare-continue').click();
   await page.locator('#pr-create-title').fill('桌面验收');
   await page.locator('#pr-create-form').evaluate(form => form.requestSubmit());
-  assert.match(await page.locator('#pr-request-title').textContent(), /#1/);
+  assert.equal(await page.locator('#pr-request-title').textContent(), '桌面验收 !1');
   await page.locator('#pr-actor').selectOption('remote');
   await page.locator('#pr-quick-approve').click();
   assert.equal(await page.locator('#pr-quick-approve').textContent(), '已批准');
