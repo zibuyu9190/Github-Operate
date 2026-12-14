@@ -930,6 +930,54 @@ test('T1.2 返修回归（A1-03/A1-04）：390px 长分支终端不溢出、1200
   assert.notEqual((await state(page)).branches[longBranch], headBeforeUndo);
 });
 
+test('T1.2 第 3 轮返修回归（A2-01）：390px 代码页同源双目标横幅长目标完整换行且两按钮均可直达详情', async t => {
+  const page = await open(t, { width: 390, height: 844 });
+  const longTarget = 'f' + 'x'.repeat(55);
+  await command(page, 'git switch dev');
+  await command(page, 'git switch -c ' + longTarget);
+  await command(page, 'git push -u origin ' + longTarget);
+  await feature(page);
+
+  // 为 feature-order 创建指向 dev（!1）和 56 字符长目标（!2）两条开放 MR
+  await create(page, false, 'Order');
+  await page.locator('#pr-new-detail').click();
+  await page.locator('#pr-source').selectOption('feature-order');
+  await page.locator('#pr-target').selectOption(longTarget);
+  await page.locator('#pr-compare-continue').click();
+  await page.locator('#pr-create-title').fill('Second');
+  await page.locator('#pr-create-submit').click();
+  assert.match(await page.locator('#pr-request-title').textContent(), /Second !2/);
+
+  // 从 !2 点击「浏览分支代码」，核实 #repo-mr-banner 与 .repo-code-panel 宽差均 <= 1px 且两按钮完整可读无右裁
+  await page.locator('#pr-view-code').click();
+  assert.equal(await page.locator('#repository-branch').inputValue(), 'branch:feature-order');
+  const metrics = await page.evaluate(() => {
+    const banner = document.querySelector('#repo-mr-banner');
+    const codePanel = document.querySelector('.repo-code-panel');
+    const buttons = [...banner.querySelectorAll('.repo-mr-banner-actions .button')];
+    const panelRight = codePanel.getBoundingClientRect().right;
+    return {
+      bannerOverflow: banner.scrollWidth - banner.clientWidth,
+      panelOverflow: codePanel.scrollWidth - codePanel.clientWidth,
+      buttonTexts: buttons.map(b => b.textContent),
+      maxButtonRightDelta: Math.max(...buttons.map(b => b.getBoundingClientRect().right - panelRight))
+    };
+  });
+  assert.ok(metrics.bannerOverflow <= 1, '390px 多目标横幅不能横向溢出：' + metrics.bannerOverflow);
+  assert.ok(metrics.panelOverflow <= 1, '390px 代码工作区不能横向溢出：' + metrics.panelOverflow);
+  assert.ok(metrics.maxButtonRightDelta <= 1, '长目标按钮右边缘不能超出代码区：' + metrics.maxButtonRightDelta);
+  assert.deepEqual(metrics.buttonTexts, ['查看 !1（→ dev）', '查看 !2（→ ' + longTarget + '）']);
+
+  // 两个按钮分别可直达对应可见详情 !2 与 !1
+  await page.locator('#repo-mr-banner').getByRole('button', { name: '查看 !2（→ ' + longTarget + '）' }).click();
+  assert.equal(await page.locator('#pr-detail').isVisible(), true);
+  assert.match(await page.locator('#pr-request-title').textContent(), /Second !2/);
+  await page.locator('#pr-view-code').click();
+  await page.locator('#repo-mr-banner').getByRole('button', { name: '查看 !1（→ dev）' }).click();
+  assert.equal(await page.locator('#pr-detail').isVisible(), true);
+  assert.match(await page.locator('#pr-request-title').textContent(), /Order !1/);
+});
+
 test('T1.3：两步创建流、P2 跨分支草稿与删分支选项隔离、P4 无效比较禁提交、自动标题与 Draft 联动', async t => {
   const page = await open(t, { width: 390, height: 844 });
   // 推送两个功能分支 feature-a 与 feature-b
