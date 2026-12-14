@@ -71,6 +71,9 @@
       this.undo = button('撤销上一步', () => onUndo());
       this.undo.id = 'pr-undo';
       this.undoPreview = make('span', 'pr-undo-preview'); this.undoPreview.id = 'pr-undo-preview';
+      this.undoCloseNote = make('span', 'pr-undo-close-note', '撤销后将关闭仓库窗口');
+      this.undoCloseNote.id = 'pr-undo-close-note';
+      this.undoCloseNote.hidden = true;
       this.undo.setAttribute('aria-describedby', this.undoPreview.id);
 
       this.feedback = make('p', 'pr-feedback'); this.feedback.id = 'pr-feedback'; this.feedback.setAttribute('role', 'status');
@@ -92,7 +95,7 @@
       const actorField = label('当前身份', this.identity);
       actorField.classList.add('pr-sim-actor');
       const undoGroup = make('div', 'pr-sim-undo');
-      undoGroup.append(this.undo, this.undoPreview);
+      undoGroup.append(this.undo, this.undoPreview, this.undoCloseNote);
       this.simBar = make('div', 'pr-sim-bar');
       this.simBar.id = 'pr-sim-bar';
       this.simBar.setAttribute('aria-label', '练习模拟控制栏');
@@ -365,19 +368,37 @@
     }
 
     startCreateFor(source, target) {
-      if (!Object.hasOwn(this.platform.sim.state.remote.branches, source)) {
+      const remoteBranches = this.platform.sim.state.remote.branches;
+      const hasSource = Object.hasOwn(remoteBranches, source);
+      const hasTarget = Object.hasOwn(remoteBranches, target);
+      if (!hasSource || !hasTarget || source === target) {
         this.creating = false; this.createStep = 'compare'; this.selected = null;
-        if (this.host) this.host.open('pr');
+        if (this.isActive()) this.update();
+        else if (this.host) this.host.open('pr');
         else this.open();
-        this.feedback.textContent = '远程分支 ' + source + ' 已不存在，已返回合并请求列表。';
+        this.feedback.textContent = !hasSource && !hasTarget
+          ? '远程来源分支 ' + source + ' 与目标分支 ' + target + ' 均已不存在，原快捷入口已失效，已返回合并请求列表。'
+          : !hasSource
+            ? '远程来源分支 ' + source + ' 已不存在，原快捷入口已失效，已返回合并请求列表。'
+            : !hasTarget
+              ? '远程目标分支 ' + target + ' 已不存在，原快捷入口已失效，请重新选择有效目标分支后再创建。'
+              : '来源分支与目标分支相同，无法直接发起合并请求，已返回合并请求列表。';
         this.feedback.classList.add('error');
+        this.scroller.scrollTop = 0;
+        this.focusPage('list');
         return;
       }
       this.composeRouteBuckets[this.readActor()] = { source, target };
       this.creating = true;
       this.createStep = 'compose';
-      if (this.host) this.host.open('pr');
-      else this.open();
+      if (this.isActive()) {
+        this.feedback.textContent = '';
+        this.update();
+      } else if (this.host) {
+        this.host.open('pr');
+      } else {
+        this.open();
+      }
       this.scroller.scrollTop = 0;
       this.focusPage('create');
     }
@@ -628,9 +649,13 @@
       this.settingsSummary.textContent = data.protected ? '项目设置 · 已保护' : '项目设置';
       this.settingsSummary.classList.toggle('is-protected', data.protected);
       this.protectionNote.textContent = actor !== 'integrator' ? '切换合并负责人配置分支保护。' : '合并请求始终要求审批、讨论解决、分支同步及检查通过。';
+      const undoText = this.readUndo();
       this.undo.disabled = !this.canUndo();
-      this.undo.title = this.readUndo();
-      this.undoPreview.textContent = this.undo.title;
+      this.undo.title = undoText;
+      this.undoPreview.title = undoText;
+      this.undoPreview.textContent = undoText;
+      // 超长命令在紧凑限高预览内折叠滚动时，单独保留可见的关窗提示，避免关键后果被挤到折叠区外。
+      this.undoCloseNote.hidden = !(undoText.length > 80 && undoText.includes('关闭仓库窗口'));
       if (!this.isActive()) return;
 
       const selectedRequest = data.requests.find(item => item.id === this.selected) || null;
@@ -645,13 +670,18 @@
       if (!this.dialog.contains(document.activeElement)) this.focusPage(mode);
     }
 
-    /** 精准计算当前身份的待审队列：排除草稿、作者本人、未指派及已完成本轮审核（含要求修改）的请求。 */
+    /** 精准计算当前身份的待审队列：排除草稿、作者本人、未指派及已完成当前版本审核（含同版要求修改）的请求。 */
     needsMyReview(request, actor, getView) {
       if (request.status !== 'open' || request.draft || request.author === actor) return false;
       if (!(request.reviewers || []).includes(actor)) return false;
       const review = this.latestReviews(request).get(actor);
       if (!review) return true;
-      if (review.decision === 'changes') return false;
+      if (review.decision === 'changes') {
+        if (!request.head) return false;
+        const view = getView(request);
+        if (!view.mergeBase || !view.commits.length) return false;
+        return review.head !== request.head || review.mergeBase !== view.mergeBase;
+      }
       if (review.decision === 'approve') {
         if (review.dismissed || !request.head || review.head !== request.head) return true;
         const view = getView(request);

@@ -79,7 +79,7 @@ body.repository-browser-open { overflow: hidden !important; }
 .repo-header-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; flex-wrap: wrap; }
 .repo-header-extra { display: flex; align-items: center; gap: 8px; }
 .repo-header-extra[hidden], .repo-sim-bar[hidden], .repo-code-tab[hidden], .repo-file-count[hidden], .repo-platform-nav[hidden], .repo-code-panel[hidden], .repo-mr-banner[hidden] { display: none !important; }
-.repo-sim-bar { flex: none; padding: 6px 20px; background: #f1f5f9; border-bottom: 1px solid #cbd5e1; color: #334155; font-size: 12px; }
+.repo-sim-bar { flex: none; max-height: 28dvh; overflow-y: auto; overscroll-behavior: contain; padding: 6px 20px; background: #f1f5f9; border-bottom: 1px solid #cbd5e1; color: #334155; font-size: 12px; }
 .repo-actor-field { display: inline-flex !important; align-items: center; gap: 7px; margin: 0 !important; color: #cbd5e1; font-size: 12px; font-weight: 600; }
 .repo-actor-field > span { white-space: nowrap; }
 .repo-actor-field select { width: auto !important; padding: 4px 8px !important; border: 1px solid #475569 !important; border-radius: 6px !important; background: #1e293b !important; color: #f8fafc !important; font-size: 12px !important; cursor: pointer; }

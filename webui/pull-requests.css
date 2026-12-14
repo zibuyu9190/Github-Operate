@@ -46,8 +46,10 @@
 .pr-sim-actor { display: inline-flex !important; align-items: center; gap: 6px; margin: 0 !important; font-size: 12px; font-weight: 600; color: #1e293b; }
 .pr-sim-actor > span { white-space: nowrap; }
 .pr-sim-actor select { width: auto !important; padding: 3px 8px !important; border: 1px solid #cbd5e1 !important; border-radius: 6px !important; background: #ffffff !important; color: #0f172a !important; font-size: 12px !important; cursor: pointer; }
-.pr-sim-undo { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; flex: 1 1 200px; min-width: 0; }
-.pr-undo-preview { margin: 0; color: #475569; font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.pr-sim-undo { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; flex: 1 1 200px; min-width: 0; max-width: 100%; }
+.pr-undo-preview { flex: 1 1 160px; min-width: 0; max-width: 100%; max-height: 2.9em; margin: 0; color: #475569; font-size: 11.5px; line-height: 1.45; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.pr-undo-close-note { flex: none; padding: 1px 6px; border-radius: 999px; background: #fef3c7; color: #92400e; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.pr-undo-close-note[hidden] { display: none !important; }
 .pr-project-settings { margin-left: auto; max-width: 100%; }
 .pr-project-settings[open] { flex-basis: 100%; margin-left: 0; padding-top: 6px; border-top: 1px dashed #cbd5e1; }
 .pr-project-settings summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; color: #1e293b; font-size: 12px; font-weight: 600; user-select: none; }
@@ -60,8 +62,9 @@
 .pr-feedback:empty { display: none; }
 .pr-feedback.error { color: #ae1800; background: #fef1ef; border-bottom-color: #f8b4a8; }
 /* 终端推送后的离线 MR 快捷入口，只作页面交互辅助，不写入纯文本历史。 */
-.terminal-mr-shortcut { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: 6px; padding: 6px 9px; border: 1px solid #1e3a5f; border-radius: 6px; background: #0f243d; color: #bfdbfe; font-size: 11.5px; line-height: 1.5; }
-.terminal-mr-btn { padding: 3px 9px; border: 1px solid #38bdf8; border-radius: 5px; background: #1e3a5f; color: #e0f2fe; font: 600 11.5px inherit; cursor: pointer; }
+.terminal-mr-shortcut { box-sizing: border-box; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; max-width: 100%; min-width: 0; margin-top: 6px; padding: 6px 9px; border: 1px solid #1e3a5f; border-radius: 6px; background: #0f243d; color: #bfdbfe; font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.terminal-mr-shortcut > span { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.terminal-mr-btn { box-sizing: border-box; max-width: 100%; min-width: 0; padding: 3px 9px; border: 1px solid #38bdf8; border-radius: 5px; background: #1e3a5f; color: #e0f2fe; font: 600 11.5px inherit; line-height: 1.45; text-align: left; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
 .terminal-mr-btn:hover { background: #2563eb; border-color: #60a5fa; color: #ffffff; }
 .terminal-mr-btn:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
 

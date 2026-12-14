@@ -790,6 +790,146 @@ test('T1.2：P3 横幅优先当前分支与多 MR 选择、P5 开放计数与待
   assert.match(await page.locator('.pr-filter-tabs').textContent(), /待我审核 1/);
 });
 
+test('T1.2 返修回归（A1-01/A1-02）：要求修改后补推重新进入待审队列、旧终端入口目标删除后安全拦截', async t => {
+  const page = await open(t, { width: 390, height: 844 });
+  await feature(page);
+
+  // A1-01：remote 在 C3 要求修改后待办为 0；作者补推 C4 后重新计入待办为 1，同时保留旧修改要求门禁；重新审核后归 0
+  await openPR(page);
+  await page.locator('#pr-new').click();
+  await page.locator('#pr-source').selectOption('feature-order');
+  await page.locator('#pr-target').selectOption('dev');
+  await page.locator('#pr-compare-continue').click();
+  await page.locator('#pr-create-title').fill('补推复审队列验证');
+  await page.locator('#pr-pick-reviewer-remote').check();
+  await page.locator('#pr-create-submit').click();
+  assert.match(await page.locator('#pr-request-title').textContent(), /!1/);
+  await page.locator('#pr-back').click();
+  await role(page, 'remote');
+  assert.match(await page.locator('.pr-filter-tabs').textContent(), /待我审核 1/);
+  await page.locator('#pr-list .pr-list-row').first().click();
+  await review(page);
+  await page.locator('#pr-review-body').fill('C3 缺少边界说明');
+  await submitReview(page, 'changes');
+  assert.match(await page.locator('#pr-gates').textContent(), /要求修改/);
+  await page.locator('#pr-back').click();
+  assert.match(await page.locator('.pr-filter-tabs').textContent(), /待我审核 0/);
+  await page.locator('.pr-filter-tabs').getByRole('button', { name: '待我审核 0' }).click();
+  assert.equal(await page.locator('#pr-list .pr-list-row').count(), 0);
+
+  // 作者直接补推 C4（remote 未先批准）
+  await close(page);
+  await page.locator('#terminal-local').click();
+  await page.locator('#file-editor').fill('补齐 C4 边界说明\n');
+  for (const text of ['git add hello.txt', 'git commit -m "补齐边界说明"', 'git push']) await command(page, text);
+  await openPR(page);
+  await role(page, 'remote');
+  assert.match(await page.locator('.pr-filter-tabs').textContent(), /待我审核 1/);
+  await page.locator('.pr-filter-tabs').getByRole('button', { name: '待我审核 1' }).click();
+  assert.equal(await page.locator('#pr-list .pr-list-row').count(), 1);
+  assert.match(await page.locator('#pr-list .pr-list-row').first().textContent(), /!1.*要求修改/);
+  await page.locator('#pr-list .pr-list-row').first().click();
+  assert.match(await page.locator('#pr-gates').textContent(), /要求修改/);
+  // remote 重新审核 C4（批准）后待办归 0
+  await page.locator('#pr-quick-approve').click();
+  await page.locator('#pr-back').click();
+  assert.match(await page.locator('.pr-filter-tabs').textContent(), /待我审核 0/);
+
+  // A1-02（T1.2）：删除远程 dev 后再点旧终端「为分支创建（→ dev）」快捷按钮，不得改选排序首项 aaa
+  await close(page);
+  await page.locator('#terminal-local').click();
+  await command(page, 'git switch dev');
+  await command(page, 'git switch -c aaa');
+  await page.locator('#file-editor').fill('干扰分支 aaa\n');
+  for (const text of ['git add hello.txt', 'git commit -m "aaa 提交"', 'git push -u origin aaa']) await command(page, text);
+  await command(page, 'git switch dev');
+  await command(page, 'git switch -c feature-stale-target');
+  await page.locator('#file-editor').fill('待删目标测试\n');
+  for (const text of ['git add hello.txt', 'git commit -m "待删目标提交"', 'git push -u origin feature-stale-target']) await command(page, text);
+  const oldBtn = page.locator('.terminal-mr-shortcut').last().getByRole('button', { name: /为 feature-stale-target 创建合并请求（→ dev）/ });
+  assert.equal(await oldBtn.isVisible(), true);
+  await command(page, 'git push origin --delete dev');
+  const nextIdBefore = (await state(page)).pullRequests.nextId;
+  const reqCountBefore = (await state(page)).pullRequests.requests.length;
+  await oldBtn.click();
+  assert.equal(await page.locator('#pr-list').isVisible(), true);
+  assert.equal(await page.locator('#pr-create-form').isHidden(), true);
+  assert.equal(await page.locator('#pr-create-compare').isHidden(), true);
+  assert.match(await page.locator('#pr-feedback').textContent(), /远程目标分支 dev 已不存在/);
+  assert.equal((await state(page)).pullRequests.nextId, nextIdBefore);
+  assert.equal((await state(page)).pullRequests.requests.length, reqCountBefore);
+});
+
+test('T1.2 返修回归（A1-03/A1-04）：390px 长分支终端不溢出、1200 字长撤销命令不挤扁代码与 MR 工作区', async t => {
+  const page = await open(t, { width: 390, height: 844 });
+  const longBranch = 'f' + 'x'.repeat(55);
+  await command(page, 'git switch dev');
+  await command(page, 'git switch -c ' + longBranch);
+  await page.locator('#file-editor').fill('长分支内容\n');
+  for (const text of ['git add hello.txt', 'git commit -m "长分支提交"', 'git push -u origin ' + longBranch]) await command(page, text);
+
+  // A1-03（T1.2）：#terminal 内部滚动宽差 <= 1px，快捷按钮完整可读可点击
+  const terminalOverflow = await page.locator('#terminal').evaluate(el => el.scrollWidth - el.clientWidth);
+  assert.ok(terminalOverflow <= 1, '390px 推送 56 字符分支后 #terminal 不能横向溢出：' + terminalOverflow);
+  const longBtn = page.locator('.terminal-mr-shortcut').last().locator('.terminal-mr-btn');
+  assert.equal(await longBtn.isVisible(), true);
+  assert.match(await longBtn.textContent(), new RegExp(longBranch));
+  await longBtn.click();
+  assert.equal(await page.locator('#pr-create-form').isVisible(), true);
+  assert.equal(await page.locator('#pr-source').inputValue(), longBranch);
+  await page.getByRole('button', { name: '← 返回列表' }).click();
+  await close(page);
+
+  // A1-04：用 1200 个「修」提交后再打开代码仓库与 MR，两工作区高度均保持可浏览可操作，且保留完整撤销与关窗提示
+  const longMsg = '修'.repeat(1200);
+  await page.locator('#file-editor').fill('超长提交消息测试\n');
+  await command(page, 'git add hello.txt');
+  await command(page, 'git commit -m "' + longMsg + '"');
+  const headBeforeUndo = (await state(page)).branches[longBranch];
+
+  await page.locator('#repository-open').click();
+  await page.locator('#repository-browser').waitFor({ state: 'visible' });
+  await page.locator('#repo-tab-code').click();
+  const codeMetrics = await page.evaluate(() => {
+    const dialog = document.querySelector('#repository-browser');
+    const simBar = document.querySelector('#repo-sim-bar');
+    const codePanel = document.querySelector('.repo-code-panel');
+    return {
+      dialogOverflow: dialog.scrollWidth - dialog.clientWidth,
+      simHeight: simBar.getBoundingClientRect().height,
+      codeHeight: codePanel.getBoundingClientRect().height
+    };
+  });
+  assert.ok(codeMetrics.dialogOverflow <= 1, '长撤销命令下弹窗不能横向溢出：' + codeMetrics.dialogOverflow);
+  assert.ok(codeMetrics.codeHeight >= 250, '长撤销命令下代码工作区高度不能归零：' + codeMetrics.codeHeight);
+  assert.equal(await page.locator('#pr-undo-close-note').isVisible(), true);
+  const fullUndoTitle = await page.locator('#pr-undo').getAttribute('title');
+  assert.ok(fullUndoTitle.includes(longMsg), '完整撤销命令须保留在撤销提示中');
+  assert.match(fullUndoTitle, /撤销后将关闭仓库窗口/);
+  assert.ok((await page.locator('#pr-undo-preview').textContent()).includes(longMsg));
+  // 代码区真实可操作（点击打开 hello.txt）
+  await page.locator('.repo-file-list').getByRole('button', { name: 'hello.txt' }).click();
+  assert.match(await page.locator('.repo-code').textContent(), /超长提交消息测试/);
+
+  // 切换至 MR 工作区，确认高度充足且可操作、横向无溢出
+  await page.locator('#repo-tab-pr').click();
+  const prMetrics = await page.evaluate(() => {
+    const prPanel = document.querySelector('#pr-panel');
+    return {
+      prHeight: prPanel.getBoundingClientRect().height,
+      prOverflow: prPanel.scrollWidth - prPanel.clientWidth
+    };
+  });
+  assert.ok(prMetrics.prHeight >= 250, '长撤销命令下 MR 工作区高度不能归零：' + prMetrics.prHeight);
+  assert.ok(prMetrics.prOverflow <= 1, '长撤销命令下 MR 工作区不能横向溢出：' + prMetrics.prOverflow);
+  assert.equal(await page.locator('#pr-new').isVisible(), true);
+
+  // 点击撤销上一步正常回滚提交并关闭仓库弹窗
+  await page.locator('#pr-undo').click();
+  assert.equal(await page.locator('#repository-browser').isHidden(), true);
+  assert.notEqual((await state(page)).branches[longBranch], headBeforeUndo);
+});
+
 test('T1.3：两步创建流、P2 跨分支草稿与删分支选项隔离、P4 无效比较禁提交、自动标题与 Draft 联动', async t => {
   const page = await open(t, { width: 390, height: 844 });
   // 推送两个功能分支 feature-a 与 feature-b
