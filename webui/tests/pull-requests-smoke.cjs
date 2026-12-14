@@ -1300,3 +1300,109 @@ test('T1.4：S1 旧稿不批新版、S2 删源禁批、P1 回退不误合并、�
   assert.equal(await page.locator('#pr-empty-diff-notice').isVisible(), true);
   assert.equal(await page.locator('#pr-review-approve').count(), 0);
 });
+
+test('T1.4 返修回归（A1-08/A1-09）：同审核人多轮审核正文恰见一次、目标或共同祖先推进精准提示', async t => {
+  // A1-08：同一审核人先对 C3 要求修改并写正文，补推 C4 后再批准，早期与新轮次正文均在可见概览恰出现 1 次
+  const page = await open(t);
+  await feature(page);
+  await create(page, false, '多轮审核历史验证');
+  await role(page, 'remote');
+
+  // 发表普通评论、行内讨论与回复，确保去重仍保持恰出现 1 次
+  await page.locator('#pr-comment-body').fill('普通评论唯一正文U1');
+  await page.getByRole('button', { name: '发表评论' }).click();
+  await files(page);
+  await page.getByRole('button', { name: '评论 hello.txt · 新行 1' }).click();
+  await page.locator('#pr-inline-comment').fill('行内讨论唯一正文U2');
+  await page.getByRole('button', { name: '提交讨论' }).click();
+  await conversation(page);
+  await page.locator('#pr-reply-2').fill('讨论回复唯一正文U3');
+  await page.getByRole('button', { name: '回复 #2', exact: true }).click();
+
+  await review(page);
+  await page.locator('#pr-review-body').fill('FirstReviewR1');
+  await submitReview(page, 'changes');
+  const countOccurrences = (text, needle) => text.split(needle).length - 1;
+  const overviewRound1 = await page.locator('#pr-detail').textContent();
+  assert.equal(countOccurrences(overviewRound1, 'FirstReviewR1'), 1);
+
+  // 作者补推 C4，同一审核人快捷批准，随后确认 FirstReviewR1 仍在历史审核记录中恰见 1 次且最新批准生效
+  await close(page);
+  await page.locator('#terminal-local').click();
+  await page.locator('#file-editor').fill('修订后 C4\n');
+  for (const text of ['git add hello.txt', 'git commit -m "修订 C4"', 'git push']) await command(page, text);
+  await openPR(page);
+  await role(page, 'remote');
+  await page.locator('#pr-quick-approve').click();
+  const overviewRound2 = await page.locator('#pr-detail').textContent();
+  assert.equal(countOccurrences(overviewRound2, 'FirstReviewR1'), 1);
+  assert.equal(countOccurrences(overviewRound2, '普通评论唯一正文U1'), 1);
+  assert.equal(countOccurrences(overviewRound2, '行内讨论唯一正文U2'), 1);
+  assert.equal(countOccurrences(overviewRound2, '讨论回复唯一正文U3'), 1);
+  assert.match(await page.locator('.pr-review-history').textContent(), /历史审核（要求修改）.*C3.*FirstReviewR1/);
+  assert.match(await page.locator('.pr-merge-widget').textContent(), /有效批准 1 \/ 1/);
+  assert.match(await page.locator('.pr-meta-sidebar').textContent(), /模拟协作者.*已批准/);
+  assert.doesNotMatch(await page.locator('.pr-timeline').textContent(), /FirstReviewR1|普通评论唯一正文U1|行内讨论唯一正文U2|讨论回复唯一正文U3/);
+
+  // A1-09（1）：来源 C4 不变，目标分支 dev 独立推进至 C5（仅 base 变化），提示明确指明目标分支 C2 -> C5
+  const pageBase = await open(t);
+  await feature(pageBase);
+  await pageBase.locator('#file-editor').fill('订单第二版 C4\n');
+  for (const text of ['git add hello.txt', 'git commit -m "第二版 C4"', 'git push']) await command(pageBase, text);
+  await create(pageBase, false, '目标独立推进提示测试');
+  await role(pageBase, 'remote');
+  await review(pageBase);
+  await pageBase.locator('#pr-review-body').fill('基于 C2 审过 C4');
+  await pageBase.locator('#pr-review-approve').check();
+  await close(pageBase);
+
+  await pageBase.locator('#terminal-local').click();
+  await command(pageBase, 'git switch dev');
+  await pageBase.locator('#file-select').selectOption('README.md');
+  await pageBase.locator('#file-editor').fill('目标分支独立更新 C5\n');
+  for (const text of ['git add README.md', 'git commit -m "目标独立推进 C5"', 'git push']) await command(pageBase, text);
+
+  await openPR(pageBase);
+  await role(pageBase, 'remote');
+  assert.equal(await pageBase.locator('#pr-review-stale').isVisible(), true);
+  const baseStaleText = await pageBase.locator('#pr-review-stale').textContent();
+  assert.match(baseStaleText, /目标分支由 C2 更新至 C5/);
+  assert.doesNotMatch(baseStaleText, /C4.*C4/);
+  assert.equal(await pageBase.locator('#pr-review-body').inputValue(), '基于 C2 审过 C4');
+  assert.equal(await pageBase.locator('#pr-review-approve').isChecked(), false);
+  assert.equal(await pageBase.locator('#pr-review-comment').isChecked(), true);
+  await pageBase.getByRole('button', { name: '提交审核' }).click();
+  assert.match(await pageBase.locator('#pr-feedback').textContent(), /版本已变化/);
+  assert.equal((await state(pageBase)).pullRequests.requests[0].reviews.length, 0);
+
+  // A1-09（2）：来源 C4 不变，目标分支 dev 快进至 C3（base 与 mergeBase 同时由 C2 推进至 C3），提示明确指明目标与共同祖先变化
+  const pageMergeBase = await open(t);
+  await feature(pageMergeBase);
+  await pageMergeBase.locator('#file-editor').fill('订单第二版 C4\n');
+  for (const text of ['git add hello.txt', 'git commit -m "第二版 C4"', 'git push']) await command(pageMergeBase, text);
+  await create(pageMergeBase, false, '共同祖先前进提示测试');
+  await role(pageMergeBase, 'remote');
+  await review(pageMergeBase);
+  await pageMergeBase.locator('#pr-review-body').fill('基于共同祖先 C2 审过 C4');
+  await pageMergeBase.locator('#pr-review-approve').check();
+  await close(pageMergeBase);
+
+  await pageMergeBase.locator('#terminal-local').click();
+  await command(pageMergeBase, 'git switch dev');
+  await command(pageMergeBase, 'git merge C3');
+  await command(pageMergeBase, 'git push');
+
+  await openPR(pageMergeBase);
+  await role(pageMergeBase, 'remote');
+  assert.equal(await pageMergeBase.locator('#pr-review-stale').isVisible(), true);
+  const mbStaleText = await pageMergeBase.locator('#pr-review-stale').textContent();
+  assert.match(mbStaleText, /目标分支由 C2 更新至 C3/);
+  assert.match(mbStaleText, /比较基线（共同祖先）由 C2 变为 C3/);
+  assert.doesNotMatch(mbStaleText, /C4.*C4/);
+  assert.equal(await pageMergeBase.locator('#pr-review-body').inputValue(), '基于共同祖先 C2 审过 C4');
+  assert.equal(await pageMergeBase.locator('#pr-review-approve').isChecked(), false);
+  assert.equal(await pageMergeBase.locator('#pr-review-comment').isChecked(), true);
+  await pageMergeBase.getByRole('button', { name: '提交审核' }).click();
+  assert.match(await pageMergeBase.locator('#pr-feedback').textContent(), /版本已变化/);
+  assert.equal((await state(pageMergeBase)).pullRequests.requests[0].reviews.length, 0);
+});

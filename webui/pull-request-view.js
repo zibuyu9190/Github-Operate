@@ -1395,12 +1395,24 @@
       const section = make('section', 'pr-card');
       section.append(make('h4', '', '评审意见与讨论'));
       const mutable = request.status === 'open', latest = this.latestReviews(request);
+      const latestSet = new Set(latest.values());
       for (const review of latest.values()) {
         const stale = review.dismissed || !request.head || !view.mergeBase || review.head !== request.head || review.mergeBase !== view.mergeBase;
         const caption = review.decision === 'changes' ? '要求修改' : stale ? '批准已失效，需重新审核' : '已批准';
         section.append(make('p', 'pr-review-state', actorName(review.actor) + ' · ' + caption + ' · ' + (review.head || '已删除') + (review.body ? '：' + review.body : '')));
       }
       if (!latest.size) section.append(make('p', 'pr-muted', '尚无正式审核结论。'));
+      // 同一审核人有多轮正式审核时，将早期轮次作为历史记录单独展示，既不丢正文又与当前结论区分。
+      const earlierReviews = request.reviews.filter(item => item.decision !== 'comment' && !latestSet.has(item));
+      if (earlierReviews.length) {
+        const historyBox = make('div', 'pr-review-history');
+        historyBox.append(make('p', 'pr-muted pr-review-history-title', '历史审核记录'));
+        for (const review of earlierReviews) {
+          const actionText = review.decision === 'changes' ? '要求修改' : '批准改动';
+          historyBox.append(make('p', 'pr-review-state is-history', actorName(review.actor) + ' · 历史审核（' + actionText + '） · ' + (review.head || '已删除') + (review.body ? '：' + review.body : '')));
+        }
+        section.append(historyBox);
+      }
       for (const review of request.reviews.filter(item => item.decision === 'comment')) {
         section.append(make('p', 'pr-description pr-review-comment', actorName(review.actor) + ' · 审核评论 · ' + review.head + '：' + review.body));
       }
@@ -1590,10 +1602,21 @@
       form.id = 'pr-review-form';
       let staleNotice = null;
       if (staleDraft) {
+        const fmt = id => id || '已删除';
+        const changes = [];
+        if (savedVersion.head !== currentVersion.head) {
+          changes.push('来源提交由 ' + fmt(savedVersion.head) + ' 更新至 ' + fmt(currentVersion.head));
+        }
+        if (savedVersion.base !== currentVersion.base) {
+          changes.push('目标分支由 ' + fmt(savedVersion.base) + ' 更新至 ' + fmt(currentVersion.base));
+        }
+        if (savedVersion.mergeBase !== currentVersion.mergeBase) {
+          changes.push('比较基线（共同祖先）由 ' + fmt(savedVersion.mergeBase) + ' 变为 ' + fmt(currentVersion.mergeBase));
+        }
         staleNotice = make(
           'p',
           'pr-review-stale',
-          '原审核草稿基于 ' + (savedVersion.head || '已删除') + '，当前已更新至 ' + (request.head || '已删除') + '。已保留旧意见供参考并清除原批准/修改结论，请核对新改动后重新选择结论。'
+          '原审核草稿对应版本已过期（' + changes.join('；') + '）。已保留旧意见供参考并清除原批准/修改结论，请核对新改动后重新选择结论。'
         );
         staleNotice.id = 'pr-review-stale';
         form.append(staleNotice);
