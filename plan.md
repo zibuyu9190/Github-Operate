@@ -12,7 +12,7 @@
   - `~/.codex/AGENTS.md`（用户级全局规范）
   - `D:\Dev\AiCode\Github-Operate\AGENTS.md`（`my-agents-auto version=2.2.0`）
   - `D:\Dev\AiCode\Github-Operate\docs\agents-workflow.md`（`my-agents-auto version=2.2.0`）
-- **当前授权状态**：用户于 2026-12-14 明确授权按 `docs/agents-workflow.md`（`2.2.0`）实施 `M1`（开发 → 验证 → 独立 A 审核与必要返修直至 `M1` 关闭）。主会话已完成第 2 轮 2 条未闭/新增阻断意见（`A1-06`、`A2-01`）的逐条独立核验并全部认同（场景 B），完成第 2 轮审退计数结算（`T1.2`、`T1.3` 均为 `2 / 0 / 0`，未达 B1 阈值 3；`T1.1`、`T1.4` 保持 `✅ 已完成`），现按序展开 `T1.2 → T1.3` 第 3 轮常规返修。后续大任务仍暂缓。
+- **当前授权状态**：用户于 2026-12-14 明确授权按 `docs/agents-workflow.md`（`2.2.0`）实施 `M1`（开发 → 验证 → 独立 A 审核与必要返修直至 `M1` 关闭）。`T1.2`（`A2-01`）与 `T1.3`（`A1-06`）第 3 轮常规返修及整批 380/380 全量网页回归已全部通过，`T1.1` 与 `T1.4` 保持 `✅ 已完成`；现将 `T1.2`、`T1.3` 与 `M1` 转 `🔎 待审核` 并交独立 A 第 3 轮复验，主会话停写等待复验与关闭结论。后续大任务仍暂缓。
 - **专项硬约束**：
   1. **严禁制造不可验证的中间状态**：每个子任务须在自身范围内同步维护对应测试，保证每个业务候选提交均通过对应单元与浏览器冒烟门禁。
   2. **保护 `inspect().commits` 正序契约**：`webui/pull-requests.js` 中 `merge()` 的 `rebase` 重放依赖 `inspect().commits` 按提交顺序从旧到新遍历；提交倒序仅能在视图层（`webui/pull-request-view.js`）渲染时反转。
@@ -25,8 +25,8 @@
 | 子任务 | 名称 | 状态 | 执行方与阶段 | 前置依赖 | 固定业务候选 SHA | 审退计数（主会话 / B1 / B2） | 升级阶段 |
 |---|---|---|---|---|---|---|---|
 | T1.1 | 平台状态机核心缺陷修复与契约加固（P1、S2、S1 契约、Assignee） | ✅ 已完成 | 独立 A · 第 2 轮核实未受影响，保留首审结论，见第 5 节 | 无 | `7497248ec64675ab04c58cb17595dc053f32be8f` | 0 / 0 / 0 | 常规 |
-| T1.2 | 工作台模拟栏瘦身、`!N` 全栈统一与入口/列表引导修复（P3、P5、推送直达） | 🔎 待审核 | 主会话 · 第 3 轮返修已交审（A2-01） | T1.1 | `3dedb1b036d4d56276e572e6cdb215126a3a4809` | 2 / 0 / 0 | 常规 |
-| T1.3 | 新建 MR 两步流程、跨分支草稿隔离与表单校验（P2、P4、自动标题与草稿联动） | 📌 当前展开 | 主会话 · 第 3 轮常规返修（A1-06） | T1.2 | `19d560c55654194dce22d4ec4e705d9d7f28805a` | 2 / 0 / 0 | 常规 |
+| T1.2 | 工作台模拟栏瘦身、`!N` 全栈统一与入口/列表引导修复（P3、P5、推送直达） | 🔎 待审核 | 主会话 · 第 3 轮返修已交审，待独立 A 复验（A2-01） | T1.1 | `3dedb1b036d4d56276e572e6cdb215126a3a4809` | 2 / 0 / 0 | 常规 |
+| T1.3 | 新建 MR 两步流程、跨分支草稿隔离与表单校验（P2、P4、自动标题与草稿联动） | 🔎 待审核 | 主会话 · 第 3 轮返修已交审，待独立 A 复验（A1-06） | T1.2 | `f4661e8c261f7a2c6452450c79c17a96580aeca0` | 2 / 0 / 0 | 常规 |
 | T1.4 | 详情页版本绑定审核、缺失/回退态闭环、活动流去重、视图提交倒序与文档同步 | ✅ 已完成 | 独立 A · 第 2 轮复验通过，A1-08、09 已关闭，见第 5、6 节 | T1.3 | `ab3a5d88fc999b3dac26a20e5d6dcbf75e8cb1d7` | 1 / 0 / 0 | 常规 |
 
 ## 3. 子任务拆分与验收明细
@@ -102,6 +102,7 @@
 | 2 | T1.3 | `19d560c55654194dce22d4ec4e705d9d7f28805a` | [webui/pull-request-view.js](webui/pull-request-view.js) + [webui/pull-requests.css](webui/pull-requests.css)：A1-02 `renderCreate()` 检出已选来源/目标缺失时强制退回 Step 1、以空占位项禁继续与提交且保留原有效草稿；A1-03 为 `.pr-ref`/`.pr-route-alert`/`.pr-compose-route-text`/表单卡片补齐 `min-width:0;max-width:100%;overflow-wrap:anywhere`；A1-05 `openRequest()` 在已位于 MR 页签时显式 `update()`，使两步重复与同源其他目标链接直达详情并隐藏创建页；A1-06 切换草稿复选框标记 `draft.titleTouched=true` 杜绝重绘回弹；A1-07 保留完整标题、增设 `#pr-create-title-error` 超限提示、超 160 字符禁提交并拦截 Enter/submit 不污撤销栈。 | `node --test --test-concurrency=3 'webui/tests/*.test.cjs' 'webui/tests/pull-requests-smoke.cjs' 'webui/tests/command-undo-smoke.cjs' 'webui/tests/startup-smoke.cjs'` 共 **358/358 全通过**（含真实 Git 对照与 A1-02/03/05/06/07 全部新增回归）；无 BOM UTF-8 与 `git diff --check` 通过 | A1-08/09 与全量网页回归（含 `browser-smoke.cjs` 与 `service-smoke.cjs`）在 T1.4 收口；未改动 `webui/pull-requests.js`（T1.1 不受影响） |
 | 2 | T1.4 | `ab3a5d88fc999b3dac26a20e5d6dcbf75e8cb1d7` | [webui/pull-request-view.js](webui/pull-request-view.js) + [webui/pull-requests.css](webui/pull-requests.css)：A1-08 `renderDiscussion()` 保留每人当前正式结论并新增 `.pr-review-history` 区块单独展示同一审核人早期轮次正式审核（标注「历史审核（要求修改/批准改动）」及原提交版本），每条正文在可见概览恰出现 1 次且保留普通评论/行内讨论/回复去重与既有权限门禁；A1-09 `buildReviewPanel()` 按 `head`、`base`、`mergeBase` 实际变化动态构造 `#pr-review-stale` 提示，来源不变而目标独立推进或快进推进共同祖先时明确指明变动字段（不再输出相同来源版本），并保留旧正文、清空旧结论与平台版本拦截。 | 完整 CI 网页回归 `node --test --test-concurrency=3 'webui/tests/*.test.cjs' 'webui/tests/*-smoke.cjs'`（含 `git-reference.test.cjs` 及全部 5 项 `*-smoke.cjs`）共 **379/379 全通过**（0 失败，0 跳过）；全部修改文件无 BOM UTF-8 与 `git diff --check` 通过；临时产物均位于 `target/webui-validation/` | 本轮返修仅涉及 `webui/pull-request-view.js`、`webui/pull-requests.css`、`webui/graph-viewer.css`、`webui/tests/pull-requests-smoke.cjs`，未改动 `webui/pull-requests.js`（T1.1 保持有效通过）、桌面打包、静态路由或发布脚本；工作区既有用户文件保持未动 |
 | 3 | T1.2 | `3dedb1b036d4d56276e572e6cdb215126a3a4809` | [webui/graph-viewer.css](webui/graph-viewer.css)：A2-01 为 `.repo-mr-banner`、`.repo-mr-banner-copy`、`.repo-mr-banner-actions` 及 `.repo-mr-banner-actions .button` 补齐 `max-width:100%`、`min-width:0`、`white-space:normal`、`overflow-wrap:anywhere`，消除 390px 下同源长目标多 MR 按钮右裁与横向溢出（不依赖隐藏溢出、不截断目标名）。 | `node --test --test-concurrency=3 'webui/tests/*.test.cjs' 'webui/tests/pull-requests-smoke.cjs' 'webui/tests/browser-smoke.cjs' 'webui/tests/command-undo-smoke.cjs' 'webui/tests/startup-smoke.cjs'` 共 **379/379 全通过**（含真实 Git 对照与 A2-01 390px 同源双目标双容器宽差及双按钮跳转回归）；无 BOM UTF-8 与 `git diff --check` 通过 | 仅改 `.repo-mr-banner*` 样式与冒烟用例，未触及 `pull-requests.js`（T1.1）与详情审核逻辑（T1.4）；A1-06 与全量回归（含 `service-smoke.cjs`）在 T1.3 收口 |
+| 3 | T1.3 | `f4661e8c261f7a2c6452450c79c17a96580aeca0` | [webui/pull-request-view.js](webui/pull-request-view.js)：A1-06 新增 `DRAFT_PREFIXES = /^(?:\s*(?:Draft:|\[Draft\]|\(Draft\))\s*)+/i` 供 `stripDraftPrefix()` 一次剥离全部连续前导草稿标记，确保取消草稿后直接创建、切提交预览再创建、更改目标分支切回创建三条路径均保持标题、复选框、实际 `draft` 与可见状态一致，且仅填重复前缀时禁提交不污撤销。 | 完整 CI 网页回归 `node --test --test-concurrency=3 'webui/tests/*.test.cjs' 'webui/tests/*-smoke.cjs'`（含 `git-reference.test.cjs` 及全部 5 项 `*-smoke.cjs`）共 **380/380 全通过**（0 失败，0 跳过）；无 BOM UTF-8 与 `git diff --check` 通过；临时产物均位于 `target/webui-validation/` | 本轮仅改 `webui/graph-viewer.css`、`webui/pull-request-view.js`（仅 `stripDraftPrefix`）与 `webui/tests/pull-requests-smoke.cjs`，未改动 `webui/pull-requests.js`（T1.1）及详情审核/历史/文档路径（T1.4），工作区既有用户文件保持未动 |
 
 ## 5. 审核、补证、复议与升级修复登记
 
