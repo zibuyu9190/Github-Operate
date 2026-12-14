@@ -293,7 +293,12 @@
           request.assignee = normalizeAssignee(payload.assignee, null);
           this.event(request, actor, '更新经办人：' + (request.assignee ? ACTORS[request.assignee].button : '未指派') + '。');
         } else if (action === 'draft') {
-          request.draft = Boolean(payload.draft); this.event(request, actor, request.draft ? '转为草稿。' : '标记为准备好审核。');
+          request.draft = Boolean(payload.draft);
+          if (!request.draft) {
+            const cleaned = request.title.replace(/^\s*(?:Draft:|\[Draft\]|\(Draft\))\s*/i, '').trim();
+            if (cleaned) request.title = cleaned;
+          }
+          this.event(request, actor, request.draft ? '转为草稿。' : '标记为准备好审核。');
         } else {
           request.status = 'closed'; this.event(request, actor, '关闭 PR，分支和提交保留。');
         }

@@ -28,6 +28,14 @@
   const checkName = value => ({ success: '通过', failure: '失败', pending: '等待结果' })[value] || '未运行';
   const lineName = (side, number) => (side === 'old' ? '旧行 ' : '新行 ') + number;
   const strategyLabel = value => ({ merge: '合并提交', squash: '压缩合并', rebase: '变基合并', external: '通过其他路径合入' })[value] || value;
+  const DRAFT_PREFIX = /^\s*(?:Draft:|\[Draft\]|\(Draft\))\s*/i;
+  const stripDraftPrefix = value => String(value || '').replace(DRAFT_PREFIX, '').trim();
+  const formatBranchTitle = branch => String(branch || '').replace(/[-_/]+/g, ' ').trim();
+  const suggestTitle = (preview, source) => {
+    const first = preview?.commits?.find(commit => commit?.message?.trim());
+    if (first) return first.message.split(/\r?\n/)[0].trim().slice(0, 140);
+    return formatBranchTitle(source).slice(0, 140);
+  };
 
   function statNode(added, removed) {
     const group = make('span', 'pr-stats');
@@ -52,8 +60,8 @@
   class View {
     constructor({ platform, host, readActor, readBranch, switchActor, onAction, beforeOpen, onCommand, onUndo, canUndo, readUndo }) {
       Object.assign(this, { platform, host, readActor, readBranch, switchActor, onAction, beforeOpen, onCommand, onUndo, canUndo, readUndo });
-      this.selected = null; this.tab = 'conversation'; this.creating = false; this.filter = 'open'; this.previewTab = 'files';
-      this.draftBuckets = {}; this.composeBuckets = {};
+      this.selected = null; this.tab = 'conversation'; this.creating = false; this.createStep = 'compare'; this.filter = 'open'; this.previewTab = 'files';
+      this.draftBuckets = {}; this.composeBuckets = {}; this.composeRouteBuckets = {}; this.lastCreatePreview = null;
 
       this.identity = input('select', 'pr-actor');
       options(this.identity, Object.entries(names).map(([key, role]) => [key, role.button]), readActor());
@@ -164,15 +172,59 @@
       const bar = make('div', 'pr-page-bar');
       const left = make('div', 'pr-bar-left');
       left.append(button('← 返回列表', () => this.openList()), make('h3', '', '新建合并请求'));
-      bar.append(left, make('span', 'pr-muted', '选择已推送的来源与目标分支，提交前可先核对变更内容'));
+      this.createStepRail = make('div', 'pr-step-rail');
+      this.createStepRail.setAttribute('aria-label', '新建合并请求步骤');
+      this.stepCompareBadge = make('span', 'pr-step-item', '1 选择并比较分支');
+      this.stepComposeBadge = make('span', 'pr-step-item', '2 填写合并请求');
+      this.createStepRail.append(this.stepCompareBadge, this.stepComposeBadge);
+      bar.append(left, this.createStepRail);
 
-      this.form = make('form', 'pr-compose'); this.form.id = 'pr-create-form';
+      // Step 1：选择来源与目标分支并比较，确认有效后再进入填单步，不消耗 MR 编号。
+      this.compareSection = make('section', 'pr-create-compare');
+      this.compareSection.id = 'pr-create-compare';
       this.source = input('select', 'pr-source'); this.target = input('select', 'pr-target');
+      this.sourceTip = make('p', 'pr-branch-tip');
+      this.targetTip = make('p', 'pr-branch-tip');
       this.createRouteSummary = make('p', 'pr-route-summary'); this.createRouteSummary.id = 'pr-create-summary';
+      this.createRouteAlert = make('div', 'pr-route-alert'); this.createRouteAlert.id = 'pr-create-alert';
+      this.createRouteAlert.hidden = true;
       const route = make('div', 'pr-route-card');
       const routeRow = make('div', 'pr-form-row');
-      routeRow.append(label('来源分支（已推送）', this.source), make('span', 'pr-route-arrow', '→'), label('目标分支', this.target));
-      route.append(routeRow, this.createRouteSummary);
+      const sourceCol = make('div', 'pr-route-col');
+      sourceCol.append(label('来源分支（已推送）', this.source), this.sourceTip);
+      const targetCol = make('div', 'pr-route-col');
+      targetCol.append(label('目标分支', this.target), this.targetTip);
+      routeRow.append(sourceCol, make('span', 'pr-route-arrow', '→'), targetCol);
+      const compareActions = make('div', 'pr-actions pr-compare-actions');
+      this.compareContinue = button('比较分支并继续', () => {
+        if (!this.lastCreatePreview?.ok) return;
+        this.createStep = 'compose';
+        this.update();
+        this.scroller.scrollTop = 0;
+        this.focusPage('create');
+      }, 'button primary');
+      this.compareContinue.id = 'pr-compare-continue';
+      compareActions.append(this.compareContinue, button('取消', () => this.openList()));
+      route.append(routeRow, this.createRouteSummary, this.createRouteAlert, compareActions);
+      this.compareSection.append(route);
+
+      // Step 2：填写合并请求信息；主提交按钮置于人员、合并选项与变更预览之后，避免遗漏关键选项。
+      this.form = make('form', 'pr-compose'); this.form.id = 'pr-create-form';
+      this.composeBanner = make('div', 'pr-route-card pr-compose-route');
+      const composeRouteHead = make('div', 'pr-compose-route-head');
+      this.composeRouteText = make('div', 'pr-compose-route-text');
+      this.changeBranchesBtn = button('更改分支', () => {
+        this.createStep = 'compare';
+        this.update();
+        this.scroller.scrollTop = 0;
+        this.focusPage('create');
+      }, 'button quiet small');
+      this.changeBranchesBtn.id = 'pr-change-branches';
+      composeRouteHead.append(this.composeRouteText, this.changeBranchesBtn);
+      this.composeRouteSummary = make('p', 'pr-route-summary'); this.composeRouteSummary.id = 'pr-compose-summary';
+      this.composeRouteAlert = make('div', 'pr-route-alert'); this.composeRouteAlert.id = 'pr-compose-alert';
+      this.composeRouteAlert.hidden = true;
+      this.composeBanner.append(composeRouteHead, this.composeRouteSummary, this.composeRouteAlert);
 
       const grid = make('div', 'pr-create-grid');
       const main = make('div', 'pr-create-main');
@@ -181,13 +233,14 @@
       this.bodyInput = input('textarea', 'pr-create-body', 4000);
       this.bodyInput.placeholder = '改动背景、实现要点、自测验证方式与结果、需要关注的风险';
       this.draft = input('input', 'pr-create-draft'); this.draft.type = 'checkbox';
-      const submitRow = make('div', 'pr-actions');
-      const submit = make('button', 'button primary', '创建合并请求'); submit.type = 'submit';
-      submitRow.append(submit, button('取消', () => this.openList()));
-      main.append(label('标题', this.title), label('描述与验证记录', this.bodyInput),
-        label('标记为草稿（Draft：暂不送审，准备好后再开启审批）', this.draft), submitRow);
+      main.append(
+        label('标题', this.title),
+        label('标记为草稿（Draft：暂不送审，准备好后再开启审批）', this.draft),
+        label('描述与验证记录', this.bodyInput)
+      );
 
       const aside = make('aside', 'pr-create-aside');
+      this.assigneeSelect = input('select', 'pr-create-assignee');
       this.reviewerBox = make('div', 'pr-reviewer-picks');
       this.deleteSourceInput = input('input', 'pr-create-delete-source'); this.deleteSourceInput.type = 'checkbox';
       this.squashInput = input('input', 'pr-create-squash'); this.squashInput.type = 'checkbox';
@@ -200,39 +253,87 @@
         this.deleteSourceHint,
         make('p', 'pr-muted', '只比较共享远程已推送的提交；本地未保存草稿、暂存区和未推送提交不会进入合并请求。')
       );
-      aside.append(make('h4', '', '指派审核人（Reviewers）'), this.reviewerBox, optionGroup);
+      aside.append(
+        label('经办人（Assignee，跟进责任人）', this.assigneeSelect),
+        make('p', 'pr-muted pr-assignee-hint', '经办人用于跟进推进，不自动获得审批或合并权限。'),
+        make('h4', '', '指派审核人（Reviewers）'),
+        this.reviewerBox,
+        optionGroup
+      );
       grid.append(main, aside);
 
       this.createPreview = make('section', 'pr-create-preview');
       this.createPreview.id = 'pr-create-preview';
 
-      for (const [key, field] of [['title', this.title], ['body', this.bodyInput], ['draft', this.draft],
-        ['deleteSource', this.deleteSourceInput], ['squash', this.squashInput]]) {
-        field.addEventListener('input', () => { this.compose[key] = field.type === 'checkbox' ? field.checked : field.value; });
-      }
+      const submitBar = make('div', 'pr-actions pr-create-footer');
+      this.createSubmit = make('button', 'button primary', '创建合并请求');
+      this.createSubmit.type = 'submit';
+      this.createSubmit.id = 'pr-create-submit';
+      submitBar.append(
+        this.createSubmit,
+        button('← 返回选择分支', () => {
+          this.createStep = 'compare';
+          this.update();
+          this.scroller.scrollTop = 0;
+          this.focusPage('create');
+        }),
+        button('取消', () => this.openList())
+      );
+
+      this.title.addEventListener('input', () => {
+        const draft = this.compose;
+        draft.title = this.title.value;
+        draft.titleTouched = true;
+        const isDraft = DRAFT_PREFIX.test(this.title.value);
+        this.draft.checked = isDraft;
+        draft.draft = isDraft;
+        this.syncCreateSubmitState();
+      });
+      this.draft.addEventListener('change', () => {
+        const draft = this.compose;
+        draft.draft = this.draft.checked;
+        const baseTitle = stripDraftPrefix(this.title.value);
+        this.title.value = this.draft.checked ? (baseTitle ? 'Draft: ' + baseTitle : 'Draft: ') : baseTitle;
+        draft.title = this.title.value;
+        this.syncCreateSubmitState();
+      });
+      this.bodyInput.addEventListener('input', () => { this.compose.body = this.bodyInput.value; });
+      this.assigneeSelect.addEventListener('change', () => { this.compose.assignee = this.assigneeSelect.value; });
+      this.deleteSourceInput.addEventListener('change', () => { this.compose.deleteSource = this.deleteSourceInput.checked; });
+      this.squashInput.addEventListener('change', () => { this.compose.squash = this.squashInput.checked; });
       for (const [key, field] of [['source', this.source], ['target', this.target]]) {
         field.addEventListener('change', () => {
-          this.compose[key] = field.value;
+          this.composeRoute[key] = field.value;
           this.syncCreatePreview();
         });
       }
       this.form.addEventListener('submit', event => {
         event.preventDefault();
+        if (this.createStep !== 'compose') return;
+        const source = this.source.value, target = this.target.value;
+        const preview = this.platform.preview(source, target);
+        this.lastCreatePreview = preview;
+        if (!preview.ok || !stripDraftPrefix(this.title.value)) {
+          this.syncCreatePreview(preview);
+          return;
+        }
         const reviewers = [...this.reviewerBox.querySelectorAll('input[type="checkbox"]:checked')].map(box => box.value);
         const result = this.act('create', {
-          title: this.title.value, body: this.bodyInput.value, source: this.source.value, target: this.target.value,
+          title: this.title.value, body: this.bodyInput.value, source, target,
+          assignee: this.assigneeSelect.value || null,
           draft: this.draft.checked, reviewers, deleteSource: this.deleteSourceInput.checked, squash: this.squashInput.checked
         }, '创建 PR');
         if (result.ok) {
-          this.selected = result.requestId; this.creating = false; this.compose = {}; this.tab = 'conversation';
+          this.clearComposeDraft(source, target);
+          this.selected = result.requestId; this.creating = false; this.createStep = 'compare'; this.tab = 'conversation';
           this.filter = 'open'; this.update();
           this.scroller.scrollTop = 0;
           this.focusPage('detail');
         }
       });
 
-      this.form.append(route, grid);
-      this.createPage.append(bar, this.form, this.createPreview);
+      this.form.append(this.composeBanner, grid, this.createPreview, submitBar);
+      this.createPage.append(bar, this.compareSection, this.form);
     }
 
     isActive() {
@@ -252,28 +353,29 @@
     }
 
     openList() {
-      this.creating = false; this.selected = null; this.update();
+      this.creating = false; this.createStep = 'compare'; this.selected = null; this.update();
       this.scroller.scrollTop = 0;
       this.focusPage('list');
     }
 
     startCreate() {
-      this.creating = true; this.update();
+      this.creating = true; this.createStep = 'compare'; this.update();
       this.scroller.scrollTop = 0;
       this.focusPage('create');
     }
 
     startCreateFor(source, target) {
       if (!Object.hasOwn(this.platform.sim.state.remote.branches, source)) {
-        this.creating = false; this.selected = null;
+        this.creating = false; this.createStep = 'compare'; this.selected = null;
         if (this.host) this.host.open('pr');
         else this.open();
         this.feedback.textContent = '远程分支 ' + source + ' 已不存在，已返回合并请求列表。';
         this.feedback.classList.add('error');
         return;
       }
-      this.compose = { ...this.compose, source, target };
+      this.composeRouteBuckets[this.readActor()] = { source, target };
       this.creating = true;
+      this.createStep = 'compose';
       if (this.host) this.host.open('pr');
       else this.open();
       this.scroller.scrollTop = 0;
@@ -429,30 +531,39 @@
     focusPage(mode) {
       if (!this.isActive()) return;
       const target = mode === 'create'
-        ? this.title
+        ? (this.createStep === 'compare' ? this.source : this.title)
         : mode === 'detail'
           ? document.getElementById('pr-back') || this.closeButton
           : this.filterTabs.querySelector('[aria-pressed="true"]') || this.newFromList;
       target?.focus({ preventScroll: true });
     }
 
-    /** 审核草稿按身份和 PR 隔离，创建表单按身份隔离，避免切换后代入他人的未发送意见。 */
+    /** 审核草稿按身份和 PR 隔离；创建草稿按身份、来源与目标组合隔离，避免跨分支继承旧标题或自动删除选项。 */
     get drafts() { return this.draftBuckets[this.readActor() + ':' + this.selected] ||= {}; }
-    get compose() { return this.composeBuckets[this.readActor()] ||= {}; }
-    set compose(value) { this.composeBuckets[this.readActor()] = value; }
+    get composeRoute() { return this.composeRouteBuckets[this.readActor()] ||= {}; }
+    composeKey(source = this.source?.value || this.composeRoute.source || '', target = this.target?.value || this.composeRoute.target || '', actor = this.readActor()) {
+      return JSON.stringify([actor, source, target]);
+    }
+    get compose() { return this.composeBuckets[this.composeKey()] ||= {}; }
+    clearComposeDraft(source, target, actor = this.readActor()) {
+      delete this.composeBuckets[this.composeKey(source, target, actor)];
+    }
 
     /** 深复制嵌套草稿，防止后续输入污染撤销快照；平台数据已在模拟器状态中。 */
     capture() {
-      return { selected: this.selected, tab: this.tab, creating: this.creating, filter: this.filter, previewTab: this.previewTab,
+      return { selected: this.selected, tab: this.tab, creating: this.creating, createStep: this.createStep, filter: this.filter, previewTab: this.previewTab,
         draftBuckets: structuredClone(this.draftBuckets), composeBuckets: structuredClone(this.composeBuckets),
+        composeRouteBuckets: structuredClone(this.composeRouteBuckets),
         open: this.dialog.open, hostTab: this.host?.activeTab || 'pr' };
     }
 
     restore(snapshot) {
       if (!snapshot) return this.reset();
       Object.assign(this, { selected: snapshot.selected, tab: snapshot.tab, creating: snapshot.creating,
+        createStep: snapshot.createStep || 'compare',
         filter: snapshot.filter || 'open', previewTab: snapshot.previewTab || 'files',
-        draftBuckets: structuredClone(snapshot.draftBuckets), composeBuckets: structuredClone(snapshot.composeBuckets) });
+        draftBuckets: structuredClone(snapshot.draftBuckets), composeBuckets: structuredClone(snapshot.composeBuckets),
+        composeRouteBuckets: structuredClone(snapshot.composeRouteBuckets || {}) });
       this.feedback.textContent = '';
       if (snapshot.open) {
         if (this.host) {
@@ -470,8 +581,8 @@
     }
 
     reset() {
-      this.selected = null; this.tab = 'conversation'; this.creating = false; this.filter = 'open'; this.previewTab = 'files';
-      this.draftBuckets = {}; this.composeBuckets = {};
+      this.selected = null; this.tab = 'conversation'; this.creating = false; this.createStep = 'compare'; this.filter = 'open'; this.previewTab = 'files';
+      this.draftBuckets = {}; this.composeBuckets = {}; this.composeRouteBuckets = {}; this.lastCreatePreview = null;
       this.feedback.textContent = '';
       if (this.dialog.open) this.dialog.close();
     }
@@ -637,14 +748,24 @@
       const current = this.readBranch();
       const defaultSource = current && current !== 'main' && current !== 'dev' && branches.some(([name]) => name === current)
         ? current : branches.find(([name]) => !['main', 'dev'].includes(name))?.[0];
-      options(this.source, branches, this.compose.source || defaultSource);
-      options(this.target, branches, this.compose.target || (this.source.value === 'dev' ? 'main' : 'dev'));
-      this.title.value = this.compose.title || '';
-      this.bodyInput.value = this.compose.body || '';
-      this.draft.checked = Boolean(this.compose.draft);
-      this.squashInput.checked = Boolean(this.compose.squash);
-      const selectedReviewers = Array.isArray(this.compose.reviewers)
-        ? this.compose.reviewers.filter(item => item !== actor && Object.hasOwn(names, item))
+      const route = this.composeRoute;
+      options(this.source, branches, route.source || defaultSource);
+      options(this.target, branches, route.target || (this.source.value === 'dev' ? 'main' : 'dev'));
+      route.source = this.source.value;
+      route.target = this.target.value;
+
+      const isCompare = this.createStep === 'compare';
+      this.compareSection.hidden = !isCompare;
+      this.form.hidden = isCompare;
+      this.stepCompareBadge.classList.toggle('is-active', isCompare);
+      this.stepCompareBadge.classList.toggle('is-done', !isCompare);
+      this.stepComposeBadge.classList.toggle('is-active', !isCompare);
+
+      const draft = this.compose;
+      options(this.assigneeSelect, [['', '未指派'], ...Object.entries(names).map(([key, role]) => [key, role.button])],
+        draft.assignee !== undefined ? (draft.assignee || '') : actor);
+      const selectedReviewers = Array.isArray(draft.reviewers)
+        ? draft.reviewers.filter(item => item !== actor && Object.hasOwn(names, item))
         : (actor === 'integrator' ? [] : ['integrator']);
       this.reviewerBox.replaceChildren(...Object.keys(names).filter(item => item !== actor).map(candidate => {
         const box = make('input'); box.type = 'checkbox'; box.value = candidate;
@@ -657,27 +778,99 @@
         row.append(box, actorBadge(candidate));
         return row;
       }));
+
+      this.bodyInput.value = draft.body || '';
+      this.draft.checked = Boolean(draft.draft);
+      this.squashInput.checked = Boolean(draft.squash);
       this.syncCreatePreview();
     }
 
-    syncCreatePreview() {
+    syncCreateSubmitState() {
+      const ok = Boolean(this.lastCreatePreview?.ok);
+      this.compareContinue.disabled = !ok;
+      this.createSubmit.disabled = !ok || !stripDraftPrefix(this.title.value);
+    }
+
+    renderRouteAlert(container, source, target, preview) {
+      container.replaceChildren();
+      container.hidden = true;
+      container.classList.remove('is-error', 'is-info');
+      const openRequests = this.platform.data.requests.filter(item => item.status === 'open');
+      const samePair = openRequests.find(item => item.source === source && item.target === target);
+      if (samePair) {
+        container.classList.add('is-error');
+        container.append(
+          make('span', '', '相同来源与目标已有开放合并请求 !' + samePair.id + '：' + samePair.title),
+          button('查看合并请求 !' + samePair.id, () => this.openRequest(samePair.id), 'button quiet small')
+        );
+        container.lastElementChild.id = container === this.createRouteAlert ? 'pr-open-duplicate' : 'pr-compose-open-duplicate';
+        container.hidden = false;
+        return;
+      }
+      const otherTargets = openRequests.filter(item => item.source === source && item.target !== target);
+      if (preview.ok && otherTargets.length) {
+        container.classList.add('is-info');
+        const listText = otherTargets.map(item => '!' + item.id + '（→ ' + item.target + '）').join('、');
+        container.append(make('span', '', '提示：来源分支 ' + source + ' 已有指向其他目标的开放合并请求 ' + listText + '；确需向 ' + target + ' 分别合入可继续创建。'));
+        for (const mr of otherTargets) {
+          container.append(button('查看 !' + mr.id, () => this.openRequest(mr.id), 'button quiet small'));
+        }
+        container.hidden = false;
+      }
+    }
+
+    syncCreatePreview(precomputed = null) {
       const source = this.source.value, target = this.target.value;
+      const remote = this.platform.sim.state.remote;
+      const tipFor = branch => {
+        const id = remote.branches[branch];
+        const commit = id && remote.commits[id];
+        return commit ? '最新提交 ' + commit.id + ' · ' + commit.message.split(/\r?\n/)[0] : '未在远程找到该分支';
+      };
+      this.sourceTip.textContent = tipFor(source);
+      this.targetTip.textContent = tipFor(target);
+      this.composeRouteText.replaceChildren(
+        make('code', 'pr-ref', source || '未选择'),
+        make('span', 'pr-route-arrow', ' → '),
+        make('code', 'pr-ref', target || '未选择')
+      );
+
+      const draft = this.compose;
       const protectedSource = ['main', 'dev'].includes(source);
       this.deleteSourceInput.disabled = protectedSource;
-      this.deleteSourceInput.checked = protectedSource ? false : Boolean(this.compose.deleteSource);
+      this.deleteSourceInput.checked = protectedSource ? false : Boolean(draft.deleteSource);
       this.deleteSourceHint.textContent = protectedSource ? '公共分支 main / dev 不会在合并后自动删除。' : '';
 
-      const preview = this.platform.preview(source, target);
-      this.createRouteSummary.classList.toggle('is-error', !preview.ok);
-      this.createRouteSummary.classList.toggle('is-warning', preview.ok && Boolean(preview.behind || preview.conflict));
-      if (!preview.ok) {
-        this.createRouteSummary.textContent = preview.error;
-      } else {
-        const notes = ['将把 ' + preview.commits.length + ' 个提交、' + preview.files.length + ' 个文件（+' + preview.added + ' −' + preview.removed + '）合并至 ' + target];
-        if (preview.conflict) notes.push(preview.conflict + '（创建后需在作者分支合并最新 ' + target + ' 解决）');
-        else if (preview.behind) notes.push('来源分支落后于 ' + target + '，合并前需同步目标分支');
-        this.createRouteSummary.textContent = notes.join(' · ');
+      const preview = precomputed || this.platform.preview(source, target);
+      this.lastCreatePreview = preview;
+      const summaryText = !preview.ok
+        ? preview.error
+        : [
+            '将把 ' + preview.commits.length + ' 个提交、' + preview.files.length + ' 个文件（+' + preview.added + ' −' + preview.removed + '）合并至 ' + target,
+            preview.conflict
+              ? preview.conflict + '（创建后需在作者分支合并最新 ' + target + ' 解决）'
+              : preview.behind
+                ? '来源分支落后于 ' + target + '，合并前需同步目标分支'
+                : ''
+          ].filter(Boolean).join(' · ');
+
+      for (const summaryEl of [this.createRouteSummary, this.composeRouteSummary]) {
+        summaryEl.classList.toggle('is-error', !preview.ok);
+        summaryEl.classList.toggle('is-warning', preview.ok && Boolean(preview.behind || preview.conflict));
+        summaryEl.textContent = summaryText;
       }
+      this.renderRouteAlert(this.createRouteAlert, source, target, preview);
+      this.renderRouteAlert(this.composeRouteAlert, source, target, preview);
+
+      // 仅在作者尚未手动改写该分支组合的标题时自动预填，并尊重草稿标记联动。
+      if (draft.titleTouched) {
+        this.title.value = draft.title ?? '';
+      } else {
+        const auto = preview.ok ? suggestTitle(preview, source) : '';
+        this.title.value = draft.draft ? (auto ? 'Draft: ' + auto : 'Draft: ') : auto;
+      }
+      this.draft.checked = Boolean(draft.draft) || DRAFT_PREFIX.test(this.title.value);
+      this.syncCreateSubmitState();
 
       this.createPreview.replaceChildren();
       if (!preview.mergeBase || !preview.commits.length) return;
@@ -701,7 +894,6 @@
         this.createPreview.append(list);
       } else {
         const diff = make('div', 'pr-diff');
-        const remote = this.platform.sim.state.remote;
         root.GitGraphViewer.renderCommit(diff, remote.commits[preview.head], { commits: remote.commits, remote }, { compareBase: preview.mergeBase });
         this.createPreview.append(diff);
       }

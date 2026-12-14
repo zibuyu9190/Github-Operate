@@ -57,10 +57,11 @@ async function openPR(page) {
 async function create(page, draft = false, title = '订单功能 PR') {
   await openPR(page);
   await page.locator('#pr-new').click();
-  await page.locator('#pr-create-title').fill(title);
-  await page.locator('#pr-create-body').fill('新增订单功能；需要确认与购物车兼容。');
   await page.locator('#pr-source').selectOption('feature-order');
   await page.locator('#pr-target').selectOption('dev');
+  await page.locator('#pr-compare-continue').click();
+  await page.locator('#pr-create-title').fill(title);
+  await page.locator('#pr-create-body').fill('新增订单功能；需要确认与购物车兼容。');
   await page.locator('#pr-create-draft').setChecked(draft);
   await page.locator('#pr-create-form').evaluate(form => form.requestSubmit());
   assert.match(await page.locator('#pr-request-title').textContent(), /!1/);
@@ -131,8 +132,9 @@ test('PR 多提交差异显示共同祖先，保留真实父提交；新建 PR �
   assert.doesNotMatch(diff, /相对第一父提交 C2|父提交：C2/);
   assert.deepEqual((await state(page)).remote.commits.C4.parents, ['C3']);
   await page.locator('#pr-new-detail').click();
-  await page.locator('#pr-create-title').fill('发布到 main');
   await page.locator('#pr-target').selectOption('main');
+  await page.locator('#pr-compare-continue').click();
+  await page.locator('#pr-create-title').fill('发布到 main');
   await page.locator('#pr-create-form').evaluate(form => form.requestSubmit());
   assert.equal(await page.locator('#pr-comment-body').isVisible(), true);
   await role(page, 'integrator'); await setProtection(page, true);
@@ -397,20 +399,30 @@ test('PR 创建及编辑草稿可撤销恢复，查看差异与身份切换不�
   assert.match(await page.locator('#pr-diff').textContent(), /订单功能/);
 });
 
-test('创建表单按身份保存，审核草稿按身份与 PR 分开，撤销快照不被后续输入污染', async t => {
+test('创建表单按身份与分支组合隔离保存，审核草稿按身份与 PR 分开，撤销快照不被后续输入污染', async t => {
   const page = await open(t);
-  await feature(page); await create(page);
+  await feature(page);
+  await command(page, 'git switch dev');
+  await command(page, 'git switch -c feature-other');
+  await page.locator('#file-editor').fill('独立分支改动\n');
+  for (const text of ['git add hello.txt', 'git commit -m "独立分支提交"', 'git push -u origin feature-other']) await command(page, text);
+  await create(page);
   await page.locator('#pr-comment-body').fill('作者自己的未发送评论');
   await role(page, 'remote'); await review(page);
   assert.equal(await page.locator('#pr-review-body').inputValue(), '');
   await page.locator('#pr-review-body').fill('审核人的未发送意见');
   await page.locator('#pr-new-detail').click();
+  await page.locator('#pr-source').selectOption('feature-other');
+  await page.locator('#pr-target').selectOption('dev');
+  await page.locator('#pr-compare-continue').click();
   await page.locator('#pr-create-title').fill('审核人创建草稿');
   await role(page, 'local');
-  assert.equal(await page.locator('#pr-create-title').inputValue(), '');
-  await page.locator('#pr-create-title').fill('另一个目标的 PR');
+  assert.notEqual(await page.locator('#pr-create-title').inputValue(), '审核人创建草稿');
+  await page.locator('#pr-change-branches').click();
   await page.locator('#pr-source').selectOption('feature-order');
   await page.locator('#pr-target').selectOption('main');
+  await page.locator('#pr-compare-continue').click();
+  await page.locator('#pr-create-title').fill('另一个目标的 PR');
   await page.locator('#pr-create-form').evaluate(form => form.requestSubmit());
   assert.match(await page.locator('#pr-request-title').textContent(), /!2/);
   assert.equal(await page.locator('#pr-comment-body').inputValue(), '');
@@ -427,6 +439,7 @@ test('创建表单按身份保存，审核草稿按身份与 PR 分开，撤销�
   assert.equal(await page.locator('#pr-review-body').inputValue(), '审核人的未发送意见');
   assert.equal((await state(page)).pullRequests.requests[0].reviews.length, 0);
   await page.locator('#pr-new-detail').click();
+  await page.locator('#pr-compare-continue').click();
   assert.equal(await page.locator('#pr-create-title').inputValue(), '审核人创建草稿');
 });
 
@@ -439,6 +452,7 @@ test('GitLab 发起页实时差异预览、审核人侧边栏、概览快捷批�
   await page.locator('#pr-source').selectOption('feature-order');
   await page.locator('#pr-target').selectOption('dev');
   assert.match(await page.locator('#pr-create-summary').textContent(), /1 个提交.*1 个文件.*\+1 −4.*dev/);
+  await page.locator('#pr-compare-continue').click();
   assert.match(await page.locator('#pr-create-preview').textContent(), /订单功能/);
   await page.locator('#pr-create-preview').getByRole('button', { name: '提交（1）' }).click();
   assert.match(await page.locator('#pr-create-preview').textContent(), /C3.*订单功能/);
@@ -559,7 +573,8 @@ test('审核复查项：列表显式标出要求修改、侧边栏区分指派�
   await page.locator('#pr-target').selectOption('dev');
   assert.equal(await page.evaluate(() => window.__counts.preview), 2);
 
-  // 2. 用 Enter 提交创建后焦点留在弹窗内（不落回 BODY）
+  // 2. 点击比较分支并继续进入填单步，用 Enter 提交创建后焦点留在弹窗内（不落回 BODY）
+  await page.locator('#pr-compare-continue').click();
   await page.locator('#pr-create-title').fill('订单审核复查 PR');
   await page.locator('#pr-pick-reviewer-remote').check();
   await page.locator('#pr-pick-reviewer-integrator').check();
@@ -609,9 +624,10 @@ test('审核复查项：列表显式标出要求修改、侧边栏区分指派�
 
   // 6. 创建同源 MR !2 并关闭；MR !1 解除阻断并合并删除来源分支后，已关闭的 MR !2 不再提供重开且提示分支已删除
   await page.locator('#pr-new').click();
-  await page.locator('#pr-create-title').fill('同源发布到 main');
   await page.locator('#pr-source').selectOption('feature-order');
   await page.locator('#pr-target').selectOption('main');
+  await page.locator('#pr-compare-continue').click();
+  await page.locator('#pr-create-title').fill('同源发布到 main');
   await page.locator('#pr-create-form').evaluate(form => form.requestSubmit());
   assert.match(await page.locator('#pr-request-title').textContent(), /!2/);
   await page.getByRole('button', { name: '关闭 PR', exact: true }).click();
@@ -713,7 +729,7 @@ test('T1.2：P3 横幅优先当前分支与多 MR 选择、P5 开放计数与待
 
   // P3：从 !1 点「浏览分支代码」查看 feature-b，横幅必须显示 feature-b 的 !1，而非 feature-a
   await page.locator('#pr-view-code').click();
-  assert.match(await page.locator('#repo-mr-banner').textContent(), /开放合并请求 !1：B 功能草稿/);
+  assert.match(await page.locator('#repo-mr-banner').textContent(), /开放合并请求 !1：Draft: B 功能草稿/);
   assert.doesNotMatch(await page.locator('#repo-mr-banner').textContent(), /feature-a/);
 
   // 同源多目标创建 !2 后，浏览 feature-b 时横幅同时给出 !1 与 !2 可选按钮
@@ -721,6 +737,7 @@ test('T1.2：P3 横幅优先当前分支与多 MR 选择、P5 开放计数与待
   await page.locator('#pr-new-detail').click();
   await page.locator('#pr-source').selectOption('feature-b');
   await page.locator('#pr-target').selectOption('main');
+  await page.locator('#pr-compare-continue').click();
   await page.locator('#pr-create-title').fill('B 同步到 main');
   await page.locator('#pr-create-form').evaluate(form => form.requestSubmit());
   assert.match(await page.locator('#pr-request-title').textContent(), /!2/);
@@ -771,4 +788,93 @@ test('T1.2：P3 横幅优先当前分支与多 MR 选择、P5 开放计数与待
   await page.locator('#pr-back').click();
   await role(page, 'remote');
   assert.match(await page.locator('.pr-filter-tabs').textContent(), /待我审核 1/);
+});
+
+test('T1.3：两步创建流、P2 跨分支草稿与删分支选项隔离、P4 无效比较禁提交、自动标题与 Draft 联动', async t => {
+  const page = await open(t, { width: 390, height: 844 });
+  // 推送两个功能分支 feature-a 与 feature-b
+  await command(page, 'git switch dev');
+  await command(page, 'git switch -c feature-a');
+  await page.locator('#file-editor').fill('A 搜索功能\n');
+  for (const text of ['git add hello.txt', 'git commit -m "实现 A 搜索"', 'git push -u origin feature-a']) await command(page, text);
+  await command(page, 'git switch dev');
+  await command(page, 'git switch -c feature-b');
+  await page.locator('#file-editor').fill('B 导出功能\n');
+  for (const text of ['git add hello.txt', 'git commit -m "实现 B 导出"', 'git push -u origin feature-b']) await command(page, text);
+
+  // P4：列表入口先进入 Step 1 比较分支，无效组合（dev -> main 无新增提交、同分支）禁用继续按钮且不占 MR 编号
+  await openPR(page);
+  await page.locator('#pr-new').click();
+  assert.equal(await page.locator('#pr-create-compare').isVisible(), true);
+  assert.equal(await page.locator('#pr-create-form').isHidden(), true);
+  await page.locator('#pr-source').selectOption('dev');
+  await page.locator('#pr-target').selectOption('main');
+  assert.equal(await page.locator('#pr-compare-continue').isDisabled(), true);
+  assert.equal((await state(page)).pullRequests.nextId, 1);
+
+  // P2：从代码页横幅进入 feature-a -> dev 直达 Step 2，自动预填标题，手改标题并勾选自动删分支与草稿
+  await page.locator('#repo-tab-code').click();
+  await page.locator('#repository-source').selectOption('remote');
+  await page.locator('#repository-branch').selectOption('branch:feature-a');
+  await page.locator('#repo-banner-create-pr').click();
+  assert.equal(await page.locator('#pr-create-form').isVisible(), true);
+  assert.equal(await page.locator('#pr-create-title').inputValue(), '实现 A 搜索');
+  await page.locator('#pr-create-title').fill('自定义 A 标题');
+  await page.locator('#pr-create-draft').check();
+  assert.equal(await page.locator('#pr-create-title').inputValue(), 'Draft: 自定义 A 标题');
+  await page.locator('#pr-create-delete-source').check();
+
+  // 确认手机端提交按钮排在合并选项与变更预览下方且无横向溢出
+  const layout = await page.evaluate(() => {
+    const del = document.querySelector('#pr-create-delete-source').getBoundingClientRect().bottom;
+    const preview = document.querySelector('#pr-create-preview').getBoundingClientRect().top;
+    const submit = document.querySelector('#pr-create-submit').getBoundingClientRect().top;
+    const panel = document.querySelector('#pr-panel');
+    return { del, preview, submit, overflow: panel.scrollWidth - panel.clientWidth };
+  });
+  assert.ok(layout.submit > layout.del, '提交按钮应位于自动删分支选项之后');
+  assert.ok(layout.submit > layout.preview, '提交按钮应位于变更预览之后');
+  assert.ok(layout.overflow <= 1, '手机端填单页不能横向溢出：' + layout.overflow);
+
+  // 切回代码页选 feature-b 再点横幅进入：不得继承 A 的标题、草稿和自动删除选项
+  await page.locator('#repo-tab-code').click();
+  await page.locator('#repository-branch').selectOption('branch:feature-b');
+  await page.locator('#repo-banner-create-pr').click();
+  assert.equal(await page.locator('#pr-create-title').inputValue(), '实现 B 导出');
+  assert.equal(await page.locator('#pr-create-draft').isChecked(), false);
+  assert.equal(await page.locator('#pr-create-delete-source').isChecked(), false);
+
+  // 仅填 Draft: 前缀时禁用提交且 Enter 不产生失败提交或污染撤销栈
+  const undoBefore = await page.locator('#pr-undo').getAttribute('title');
+  await page.locator('#pr-create-title').fill('Draft: ');
+  assert.equal(await page.locator('#pr-create-draft').isChecked(), true);
+  assert.equal(await page.locator('#pr-create-submit').isDisabled(), true);
+  await page.locator('#pr-create-title').press('Enter');
+  assert.equal(await page.locator('#pr-undo').getAttribute('title'), undoBefore);
+  assert.equal((await state(page)).pullRequests.requests.length, 0);
+
+  // 回到 feature-a -> dev 恢复 A 的原草稿和删分支勾选，并成功创建 !1（随后标记就绪自动去 Draft: 前缀）
+  await page.locator('#pr-change-branches').click();
+  await page.locator('#pr-source').selectOption('feature-a');
+  await page.locator('#pr-target').selectOption('dev');
+  await page.locator('#pr-compare-continue').click();
+  assert.equal(await page.locator('#pr-create-title').inputValue(), 'Draft: 自定义 A 标题');
+  assert.equal(await page.locator('#pr-create-delete-source').isChecked(), true);
+  await page.locator('#pr-create-submit').click();
+  assert.match(await page.locator('#pr-request-title').textContent(), /Draft: 自定义 A 标题 !1/);
+  await page.getByRole('button', { name: '准备好审核', exact: true }).click();
+  assert.match(await page.locator('#pr-request-title').textContent(), /^自定义 A 标题 !1$/);
+
+  // P4 重复分支组合：同源同目标禁用继续并直达 !1；同源不同目标给出非阻塞提醒且允许继续
+  await page.locator('#pr-new-detail').click();
+  await page.locator('#pr-source').selectOption('feature-a');
+  await page.locator('#pr-target').selectOption('dev');
+  assert.equal(await page.locator('#pr-compare-continue').isDisabled(), true);
+  assert.equal(await page.locator('#pr-open-duplicate').isVisible(), true);
+  await page.locator('#pr-target').selectOption('main');
+  assert.equal(await page.locator('#pr-compare-continue').isEnabled(), true);
+  assert.match(await page.locator('#pr-create-alert').textContent(), /已有指向其他目标的开放合并请求 !1（→ dev）/);
+  await page.locator('#pr-target').selectOption('dev');
+  await page.locator('#pr-open-duplicate').click();
+  assert.match(await page.locator('#pr-request-title').textContent(), /自定义 A 标题 !1/);
 });
