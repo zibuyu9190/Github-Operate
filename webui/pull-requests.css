@@ -156,8 +156,9 @@
 .pr-side-block h5 { margin: 0; font-size: 12px; color: var(--gl-muted); font-weight: 700; }
 .pr-side-stat { margin: 0; font-size: 12.5px; overflow-wrap: anywhere; }
 .pr-side-reviewer { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-.pr-side-edit summary { cursor: pointer; font-size: 12px; color: var(--gl-blue); }
-.pr-side-edit .pr-reviewer-picks { margin: 8px 0; }
+.pr-side-edit summary, .pr-side-edit-assignee summary { cursor: pointer; font-size: 12px; color: var(--gl-blue); }
+.pr-side-edit .pr-reviewer-picks, .pr-side-edit-assignee select { margin: 8px 0; }
+.pr-side-edit-assignee select { width: 100%; border: 1px solid #bfbfc3; border-radius: 6px; padding: 6px 8px; background: var(--gl-canvas); color: var(--gl-ink); font: inherit; font-size: 12.5px; }
 
 /* 卡片与表单 */
 .pr-card, .pr-timeline { margin-bottom: 14px; padding: 14px 16px; border: 1px solid var(--gl-border); border-radius: 8px; background: var(--gl-canvas); }
@@ -220,6 +221,7 @@
 .pr-diff { min-width: 0; }
 .pr-review-form { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(240px, 1fr); gap: 12px 18px; align-items: end; margin-bottom: 12px; padding: 12px 14px; border: 1px solid var(--gl-border); border-radius: 8px; background: var(--gl-canvas); }
 .pr-review-form[hidden] { display: none; }
+.pr-review-stale { grid-column: 1 / -1; margin: 0; padding: 8px 10px; border: 1px solid #efc47a; border-radius: 6px; background: #fffbf2; color: #8f4700; font-size: 12px; line-height: 1.55; }
 .pr-review-form .pr-field { margin: 0; }
 .pr-review-side { display: grid; gap: 10px; justify-items: start; }
 .pr-review-options { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 0; padding: 0; border: 0; font-size: 12px; }

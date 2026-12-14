@@ -63,8 +63,8 @@
       return request;
     }
 
-    event(request, actor, message) {
-      request.timeline.push({ actor, message, timestamp: Date.now() });
+    event(request, actor, message, kind = 'system') {
+      request.timeline.push({ actor, message, kind, timestamp: Date.now() });
     }
 
     /** 推送只更新开放 PR；外部合并冻结合入前的比较范围，保留可供复查的文件与提交历史。 */
@@ -317,7 +317,7 @@
           throw new Error('来源当前没有尚未合入目标的提交，暂不能批准。');
         }
         request.reviews.push({ actor, decision: payload.decision, body, head: request.head, mergeBase: view.mergeBase });
-        this.event(request, actor, ({ approve: '批准改动', changes: '要求修改', comment: '提交审核评论' })[payload.decision] + (body ? '：' + body : ''));
+        this.event(request, actor, ({ approve: '批准改动', changes: '要求修改', comment: '提交审核评论' })[payload.decision], 'review');
         return '已提交合并请求 !' + request.id + ' 的审核。';
       }
       if (action === 'comment') return this.comment(request, actor, payload);
@@ -333,7 +333,7 @@
         if (!comment?.thread) throw new Error('审核讨论不存在。');
         const body = text(payload.body, '回复内容', 2000);
         (comment.replies ||= []).push({ actor, body, head: request.head });
-        this.event(request, actor, '回复讨论 #' + comment.id + '：' + body);
+        this.event(request, actor, '回复讨论 #' + comment.id, 'reply');
         return '已回复审核讨论。';
       }
       if (action === 'checks') return this.startChecks(request, actor);
@@ -392,7 +392,7 @@
       }
       request.comments.push({ id: request.comments.length + 1, actor, body, path, line, head: request.head,
         ...(side && { side, mergeBase: view.mergeBase }), thread: Boolean(payload.thread), resolved: false });
-      this.event(request, actor, '添加' + (payload.thread ? '审核讨论' : '评论') + (path ? ' · ' + path + (line ? ':' + line : '') : '') + '：' + body);
+      this.event(request, actor, '添加' + (payload.thread ? '审核讨论' : '评论') + (path ? ' · ' + path + (line ? ':' + line : '') : ''), 'comment');
       return '已添加合并请求 !' + request.id + ' 的讨论。';
     }
 

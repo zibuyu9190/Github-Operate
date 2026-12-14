@@ -878,3 +878,102 @@ test('T1.3：两步创建流、P2 跨分支草稿与删分支选项隔离、P4 �
   await page.locator('#pr-open-duplicate').click();
   assert.match(await page.locator('#pr-request-title').textContent(), /自定义 A 标题 !1/);
 });
+
+test('T1.4：S1 旧稿不批新版、S2 删源禁批、P1 回退不误合并、活动流去重、经办人调整与提交倒序', async t => {
+  const page = await open(t);
+  await feature(page);
+  await page.locator('#file-editor').fill('订单第二版\n');
+  for (const text of ['git add hello.txt', 'git commit -m "第二版提交"', 'git push']) await command(page, text);
+
+  // 发起页预览与详情提交页均按新到旧倒序展示（C4 在 C3 前）
+  await openPR(page);
+  await page.locator('#pr-new').click();
+  await page.locator('#pr-source').selectOption('feature-order');
+  await page.locator('#pr-target').selectOption('dev');
+  await page.locator('#pr-compare-continue').click();
+  await page.locator('#pr-create-preview').getByRole('button', { name: '提交（2）' }).click();
+  const previewCommitIds = await page.locator('#pr-create-preview .pr-commit-row .pr-ref').allTextContents();
+  assert.deepEqual(previewCommitIds, ['C4', 'C3']);
+  await page.locator('#pr-create-title').fill('订单审核闭环测试');
+  await page.locator('#pr-create-submit').click();
+
+  // 详情「提交」页按新到旧倒序展示，且侧边栏展示并可调整经办人
+  await page.locator('#pr-tab-commits').click();
+  const detailCommitIds = await page.locator('.pr-commit .pr-ref').allTextContents();
+  assert.deepEqual(detailCommitIds, ['C4', 'C3']);
+  assert.match(await page.locator('.pr-side-assignee').textContent(), /我的本地/);
+  await page.locator('.pr-side-edit-assignee summary').click();
+  await page.locator('#pr-side-assignee-select').selectOption('remote');
+  await page.locator('.pr-side-edit-assignee').getByRole('button', { name: '保存经办人' }).click();
+  assert.match(await page.locator('.pr-side-assignee').textContent(), /模拟协作者/);
+
+  // 活动流去重：发表评论、行内讨论与回复后，活动记录不重复出现全文
+  await conversation(page);
+  await page.locator('#pr-comment-body').fill('唯一普通评论正文XYZ');
+  await page.getByRole('button', { name: '发表评论' }).click();
+  await role(page, 'remote');
+  await files(page);
+  await page.getByRole('button', { name: '评论 hello.txt · 新行 1' }).click();
+  await page.locator('#pr-inline-comment').fill('唯一行内讨论正文ABC');
+  await page.getByRole('button', { name: '提交讨论' }).click();
+  await conversation(page);
+  await page.locator('#pr-reply-2').fill('唯一讨论回复正文DEF');
+  await page.getByRole('button', { name: '回复 #2', exact: true }).click();
+  const timelineText = await page.locator('.pr-timeline').textContent();
+  assert.doesNotMatch(timelineText, /唯一普通评论正文XYZ|唯一行内讨论正文ABC|唯一讨论回复正文DEF/);
+
+  // S1：审核人在 C4 填写审核意见并勾选批准但不提交；作者推送 C5 后，审核人旧稿不能直接批准 C5
+  await review(page);
+  await page.locator('#pr-review-body').fill('已经看过 C4，准备批准');
+  await page.locator('#pr-review-approve').check();
+  await close(page);
+  await page.locator('#terminal-local').click();
+  await page.locator('#file-editor').fill('订单第三版 C5\n');
+  for (const text of ['git add hello.txt', 'git commit -m "第三版 C5"', 'git push']) await command(page, text);
+  await openPR(page);
+  await role(page, 'remote');
+  assert.equal(await page.locator('#pr-review-stale').isVisible(), true);
+  assert.match(await page.locator('#pr-review-stale').textContent(), /C4.*C5/);
+  assert.equal(await page.locator('#pr-review-body').inputValue(), '已经看过 C4，准备批准');
+  assert.equal(await page.locator('#pr-review-approve').isChecked(), false);
+  assert.equal(await page.locator('#pr-review-comment').isChecked(), true);
+  // 未重新确认直接点提交，被平台版本校验拒绝，不会写入批准
+  await page.getByRole('button', { name: '提交审核' }).click();
+  assert.match(await page.locator('#pr-feedback').textContent(), /版本已变化/);
+  assert.equal((await state(page)).pullRequests.requests[0].reviews.length, 0);
+  // 查看新改动后主动重新勾选批准并提交，成功批准 C5 且活动记录不重复审核正文
+  await page.locator('#pr-review-approve').check();
+  await page.getByRole('button', { name: '提交审核' }).click();
+  assert.match(await page.locator('.pr-meta-sidebar').textContent(), /模拟协作者.*已批准/);
+  assert.doesNotMatch(await page.locator('.pr-timeline').textContent(), /已经看过 C4，准备批准/);
+
+  // S2：删除远程来源分支后，概览隐藏快捷批准且批准归零，文件变化页给出恢复指引
+  await close(page);
+  await page.locator('#terminal-local').click();
+  await command(page, 'git push origin --delete feature-order');
+  await openPR(page);
+  await role(page, 'remote');
+  assert.equal(await page.locator('#pr-quick-approve').count(), 0);
+  assert.match(await page.locator('.pr-merge-widget').textContent(), /有效批准 0 \/ 1/);
+  await files(page);
+  assert.equal(await page.locator('#pr-missing-branch-notice').isVisible(), true);
+  assert.match(await page.locator('#pr-missing-branch-notice').textContent(), /feature-order/);
+
+  // 恢复分支后，再执行 P1 来源回退：MR 仍保持开放不标已合并，执行 git status 二次同步仍开放，隐藏快捷批准
+  await close(page);
+  await page.locator('#terminal-local').click();
+  await command(page, 'git push -u origin feature-order');
+  await command(page, 'git reset --hard dev');
+  await command(page, 'git push --force-with-lease');
+  await command(page, 'git status');
+  await openPR(page);
+  assert.equal((await state(page)).pullRequests.requests[0].status, 'open');
+  assert.equal(await page.locator('.pr-meta .pr-status.open').count(), 1);
+  await role(page, 'remote');
+  await conversation(page);
+  assert.equal(await page.locator('#pr-quick-approve').count(), 0);
+  assert.match(await page.locator('.pr-merge-widget').textContent(), /没有尚未合入目标的提交/);
+  await files(page);
+  assert.equal(await page.locator('#pr-empty-diff-notice').isVisible(), true);
+  assert.equal(await page.locator('#pr-review-approve').count(), 0);
+});

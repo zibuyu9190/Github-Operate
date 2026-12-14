@@ -590,7 +590,8 @@
     act(action, payload, caption) {
       const scoped = !['protection', 'create'].includes(action);
       const request = scoped && this.platform.data.requests.find(item => item.id === this.selected);
-      const version = request ? { head: request.head, base: request.base } : null;
+      // 若调用方显式绑定了查看版本（如审核草稿或快捷批准），保留其版本供平台校验，不被最新引用覆盖。
+      const version = payload.version !== undefined ? payload.version : request ? { head: request.head, base: request.base } : null;
       const result = this.onAction(action, scoped ? { id: this.selected, ...payload, version } : payload, caption);
       this.feedback.textContent = result.output;
       this.feedback.classList.toggle('error', !result.ok);
@@ -886,7 +887,8 @@
       this.createPreview.append(bar);
       if (this.previewTab === 'commits') {
         const list = make('div', 'pr-commit-list');
-        for (const commit of preview.commits) {
+        // 视图层按新到旧倒序展示提交，保持 inspect().commits 正序不被破坏。
+        for (const commit of [...preview.commits].reverse()) {
           const row = make('div', 'pr-commit-row');
           row.append(make('code', 'pr-ref', commit.id), make('span', 'pr-commit-msg', commit.message), make('code', 'pr-muted', commit.hash));
           list.append(row);
@@ -1019,7 +1021,7 @@
         const review = latest.get(member);
         let state = 'idle', caption = '待审核';
         if (review) {
-          const stale = review.dismissed || review.head !== request.head || review.mergeBase !== view.mergeBase;
+          const stale = review.dismissed || !request.head || !view.mergeBase || review.head !== request.head || review.mergeBase !== view.mergeBase;
           if (review.decision === 'changes') { state = 'failure'; caption = '要求修改'; }
           else if (stale) { state = 'pending'; caption = '批准已失效'; }
           else { state = 'success'; caption = '已批准'; }
@@ -1031,6 +1033,25 @@
 
       const authorBlock = make('div', 'pr-side-block');
       authorBlock.append(make('h5', '', '发起人'), actorBadge(request.author));
+
+      const assigneeBlock = make('div', 'pr-side-block pr-side-assignee');
+      assigneeBlock.append(make('h5', '', '经办人（Assignee）'));
+      if (request.assignee && Object.hasOwn(names, request.assignee)) {
+        assigneeBlock.append(actorBadge(request.assignee));
+      } else {
+        assigneeBlock.append(make('p', 'pr-muted', '未指派'));
+      }
+      assigneeBlock.append(make('p', 'pr-muted', '跟进责任人，不自动赋予审批或合并权'));
+      if (request.status === 'open' && owner) {
+        const editAssignee = make('details', 'pr-side-edit-assignee');
+        editAssignee.append(make('summary', '', '调整经办人'));
+        const pick = input('select', 'pr-side-assignee-select');
+        options(pick, [['', '未指派'], ...Object.entries(names).map(([key, role]) => [key, role.button])], request.assignee || '');
+        editAssignee.append(pick, button('保存经办人', () => {
+          this.act('assignee', { assignee: pick.value || null }, '更新经办人');
+        }));
+        assigneeBlock.append(editAssignee);
+      }
 
       const reviewerBlock = make('div', 'pr-side-block pr-side-assigned');
       reviewerBlock.append(make('h5', '', '审核人（Reviewers）'));
@@ -1074,7 +1095,7 @@
         make('p', 'pr-muted', this.platform.data.protected ? 'main / dev 已开启分支保护' : '当前未开启直接推送保护')
       );
 
-      aside.append(authorBlock, reviewerBlock);
+      aside.append(authorBlock, assigneeBlock, reviewerBlock);
       if (historyBlock) aside.append(historyBlock);
       aside.append(diffBlock, branchBlock);
       return aside;
@@ -1085,7 +1106,8 @@
       card.append(make('h4', '', '包含的提交（' + view.commits.length + '）'));
       if (!view.commits.length) card.append(make('p', 'pr-muted', '没有可查看的提交。'));
       const list = make('div', 'pr-commit-list');
-      for (const commit of view.commits) {
+      // 视图层按新到旧倒序展示，保持平台层 inspect().commits 正序以兼容 rebase 重放。
+      for (const commit of [...view.commits].reverse()) {
         const row = make('div', 'pr-commit-row pr-commit');
         row.append(make('code', 'pr-ref', commit.id), make('span', 'pr-commit-msg', commit.message), make('code', 'pr-muted', commit.hash));
         list.append(row);
@@ -1166,22 +1188,43 @@
       // 1. 流水线 / 检查
       addRow(pipe.state, '流水线检查', pipe.text, [button('查看流水线', () => this.selectTab('checks'))]);
 
-      // 2. 代码审批（GitLab 风格：概览页可直接快捷批准，也可跳去文件变化做完整审核）
-      const approvalState = request.draft ? 'pending' : hasChangesRequested ? 'failure' : status.approvals.length ? 'success' : 'idle';
-      const approvalDetail = request.draft
-        ? '草稿状态，准备好审核后方可批准'
-        : hasChangesRequested
-          ? '有审核人要求修改，须由原审核人重新批准（有效批准 ' + status.approvals.length + ' / 1）'
-          : status.approvals.length
-            ? '有效批准 ' + status.approvals.length + ' / 1（' + status.approvals.map(item => actorName(item.actor)).join('、') + '）'
-            : '需要至少一位其他身份批准最新改动（0 / 1）';
+      // 2. 代码审批（GitLab 风格：缺失分支或无待合入提交时隐藏正式批准入口；概览快捷批准绑定当前查看版本）
+      const missingRefs = [
+        !request.head ? '来源分支 ' + request.source : '',
+        !request.base ? '目标分支 ' + request.target : ''
+      ].filter(Boolean);
+      const hasComparableRefs = Boolean(request.head && request.base && view.mergeBase);
+      const hasPendingCommits = hasComparableRefs && view.commits.length > 0;
+      const renderedVersion = { head: request.head, base: request.base, mergeBase: view.mergeBase };
+      const approvalState = !hasComparableRefs
+        ? 'failure'
+        : !hasPendingCommits
+          ? 'pending'
+          : request.draft
+            ? 'pending'
+            : hasChangesRequested
+              ? 'failure'
+              : status.approvals.length
+                ? 'success'
+                : 'idle';
+      const approvalDetail = !hasComparableRefs
+        ? '远程' + (missingRefs.join('与') || '分支快照') + '不可用，无法批准空版本；请先恢复分支后再审核（有效批准 0 / 1）'
+        : !hasPendingCommits
+          ? '来源当前没有尚未合入目标的提交，暂不能批准（历史讨论已保留）'
+          : request.draft
+            ? '草稿状态，准备好审核后方可批准'
+            : hasChangesRequested
+              ? '有审核人要求修改，须由原审核人重新批准（有效批准 ' + status.approvals.length + ' / 1）'
+              : status.approvals.length
+                ? '有效批准 ' + status.approvals.length + ' / 1（' + status.approvals.map(item => actorName(item.actor)).join('、') + '）'
+                : '需要至少一位其他身份批准最新改动（0 / 1）';
       const alreadyApproved = status.approvals.some(item => item.actor === actor);
       const reviewActions = [];
       if (actor !== request.author) {
-        if (!request.draft) {
+        if (!request.draft && hasPendingCommits) {
           const quickApprove = button(
             alreadyApproved ? '已批准' : '批准',
-            () => this.act('review', { decision: 'approve', body: '' }, '批准改动'),
+            () => this.act('review', { decision: 'approve', body: '', version: renderedVersion }, '批准改动'),
             alreadyApproved ? 'button quiet small' : 'button primary small'
           );
           quickApprove.id = 'pr-quick-approve';
@@ -1189,12 +1232,14 @@
           if (alreadyApproved) quickApprove.title = '当前身份已批准最新改动，无需重复批准；若来源有新推送使批准失效，按钮会重新启用';
           reviewActions.push(quickApprove);
         }
-        const goReview = button(alreadyApproved ? '查看文件变化' : '去文件变化审核', () => {
-          this.drafts['review-open'] = !alreadyApproved;
-          this.selectTab('files');
-        });
-        goReview.id = 'pr-go-review';
-        reviewActions.push(goReview);
+        if (hasComparableRefs) {
+          const goReview = button(alreadyApproved ? '查看文件变化' : '去文件变化审核', () => {
+            this.drafts['review-open'] = !alreadyApproved;
+            this.selectTab('files');
+          });
+          goReview.id = 'pr-go-review';
+          reviewActions.push(goReview);
+        }
       }
       addRow(approvalState, '代码审批', approvalDetail, reviewActions);
 
@@ -1202,14 +1247,16 @@
       addRow(unresolved ? 'failure' : 'success', '审核讨论', unresolved ? '还有 ' + unresolved + ' 个待解决讨论' : '所有审核讨论均已解决');
 
       // 4. 分支同步与冲突
-      const branchState = view.conflict || behind || !view.commits.length ? 'failure' : 'success';
-      const branchDetail = view.conflict
-        ? view.conflict
-        : behind
-          ? '来源分支落后于 ' + request.target + '，需同步最新目标分支并推送'
-          : !view.commits.length
-            ? '来源没有尚未合入目标的提交'
-            : '已包含最新 ' + request.target + ' 提交，无合并冲突';
+      const branchState = !hasComparableRefs || view.conflict || behind || !view.commits.length ? 'failure' : 'success';
+      const branchDetail = !hasComparableRefs
+        ? '远程' + (missingRefs.join('与') || '分支') + '已删除，请回到本地仓库重新推送以恢复分支'
+        : view.conflict
+          ? view.conflict
+          : behind
+            ? '来源分支落后于 ' + request.target + '，需同步最新目标分支并推送'
+            : !view.commits.length
+              ? '来源当前没有尚未合入目标的提交（可能已回退）；历史讨论已保留，继续推送新提交后可恢复评审'
+              : '已包含最新 ' + request.target + ' 提交，无合并冲突';
       addRow(branchState, '分支同步与冲突', branchDetail);
       section.append(widgetList);
 
@@ -1256,9 +1303,9 @@
       section.append(make('h4', '', '评审意见与讨论'));
       const mutable = request.status === 'open', latest = this.latestReviews(request);
       for (const review of latest.values()) {
-        const stale = review.dismissed || review.head !== request.head || review.mergeBase !== view.mergeBase;
+        const stale = review.dismissed || !request.head || !view.mergeBase || review.head !== request.head || review.mergeBase !== view.mergeBase;
         const caption = review.decision === 'changes' ? '要求修改' : stale ? '批准已失效，需重新审核' : '已批准';
-        section.append(make('p', 'pr-review-state', actorName(review.actor) + ' · ' + caption + ' · ' + review.head + (review.body ? '：' + review.body : '')));
+        section.append(make('p', 'pr-review-state', actorName(review.actor) + ' · ' + caption + ' · ' + (review.head || '已删除') + (review.body ? '：' + review.body : '')));
       }
       if (!latest.size) section.append(make('p', 'pr-muted', '尚无正式审核结论。'));
       for (const review of request.reviews.filter(item => item.decision === 'comment')) {
@@ -1345,8 +1392,15 @@
     }
 
     renderFiles(request, actor, view) {
-      if (!view.mergeBase) {
-        this.detailPage.append(make('p', 'pr-muted', '当前来源或目标快照不可用。'));
+      if (!request.head || !request.base || !view.mergeBase) {
+        const missing = [!request.head ? '来源分支 ' + request.source : '', !request.base ? '目标分支 ' + request.target : ''].filter(Boolean);
+        const card = make('section', 'pr-card pr-missing-notice');
+        card.id = 'pr-missing-branch-notice';
+        card.append(
+          make('h4', '', '当前无法对比文件变化'),
+          make('p', 'pr-muted', '远程' + (missing.join('与') || '分支快照') + '已删除，正式审核与批准入口已暂停；原有历史讨论保留在概览页。请回到本地仓库重新执行 git push -u origin ' + (!request.head ? request.source : request.target) + ' 恢复分支。')
+        );
+        this.detailPage.append(card);
         return;
       }
       const mutable = request.status === 'open';
@@ -1356,12 +1410,23 @@
       toolbar.append(summary);
       let reviewForm = null;
       if (mutable && actor !== request.author) {
-        const panel = this.buildReviewPanel(request);
+        const panel = this.buildReviewPanel(request, view);
         toolbar.append(panel.toggle);
         reviewForm = panel.form;
       }
       this.detailPage.append(toolbar);
       if (reviewForm) this.detailPage.append(reviewForm);
+
+      if (!view.commits.length) {
+        const emptyCard = make('section', 'pr-card');
+        emptyCard.id = 'pr-empty-diff-notice';
+        emptyCard.append(
+          make('h4', '', '当前无可合入的文件变化'),
+          make('p', 'pr-muted', '来源分支当前没有相对目标的新增提交（可能已被回退），暂不能批准；历史讨论保留在概览页，继续向来源分支推送新提交后可恢复评审。')
+        );
+        this.detailPage.append(emptyCard);
+        return;
+      }
 
       const diff = make('div', 'pr-diff');
       diff.id = 'pr-diff';
@@ -1414,20 +1479,61 @@
       this.detailPage.append(diff);
     }
 
-    buildReviewPanel(request) {
+    /** 审核面板严格绑定打开/编辑时的来源与比较基线，防止旧版本草稿直接批准新提交；为 M2 批量审核预留版本字段。 */
+    buildReviewPanel(request, view) {
+      const currentVersion = { head: request.head, base: request.base, mergeBase: view.mergeBase };
+      const savedVersion = this.drafts['review-version'];
+      const hasDraft = Boolean((this.drafts['review-body'] || '').trim() || (this.drafts['review-decision'] && this.drafts['review-decision'] !== 'comment'));
+      const staleDraft = Boolean(
+        savedVersion &&
+        hasDraft &&
+        (savedVersion.head !== currentVersion.head || savedVersion.base !== currentVersion.base || savedVersion.mergeBase !== currentVersion.mergeBase)
+      );
+      if (staleDraft && this.drafts['review-decision'] && this.drafts['review-decision'] !== 'comment') {
+        this.drafts['review-decision'] = 'comment';
+      }
+
       const form = make('form', 'pr-review-form');
       form.id = 'pr-review-form';
+      let staleNotice = null;
+      if (staleDraft) {
+        staleNotice = make(
+          'p',
+          'pr-review-stale',
+          '原审核草稿基于 ' + (savedVersion.head || '已删除') + '，当前已更新至 ' + (request.head || '已删除') + '。已保留旧意见供参考并清除原批准/修改结论，请核对新改动后重新选择结论。'
+        );
+        staleNotice.id = 'pr-review-stale';
+        form.append(staleNotice);
+      }
+
+      const bindCurrentVersion = () => {
+        this.drafts['review-version'] = { ...currentVersion };
+        if (staleNotice) {
+          staleNotice.remove();
+          staleNotice = null;
+        }
+      };
+
       const review = this.fieldDraft('review-body', '整体审核意见');
+      review.field.addEventListener('input', bindCurrentVersion);
       const side = make('div', 'pr-review-side');
       const optionsBox = make('fieldset', 'pr-review-options');
       optionsBox.append(make('legend', '', '审核结论'));
-      const decisions = request.draft ? [['comment', '仅评论']] : [['comment', '仅评论'], ['approve', '批准改动'], ['changes', '要求修改']];
+      const canApprove = !request.draft && Boolean(request.head && request.base && view.mergeBase && view.commits.length);
+      const decisions = request.draft
+        ? [['comment', '仅评论']]
+        : canApprove
+          ? [['comment', '仅评论'], ['approve', '批准改动'], ['changes', '要求修改']]
+          : [['comment', '仅评论'], ['changes', '要求修改']];
       const selected = decisions.some(([decision]) => decision === this.drafts['review-decision'])
         ? this.drafts['review-decision'] : 'comment';
       for (const [decision, caption] of decisions) {
         const choice = input('input', 'pr-review-' + decision);
         choice.type = 'radio'; choice.name = 'decision'; choice.value = decision; choice.checked = decision === selected;
-        choice.addEventListener('change', () => { this.drafts['review-decision'] = choice.value; });
+        choice.addEventListener('change', () => {
+          this.drafts['review-decision'] = choice.value;
+          bindCurrentVersion();
+        });
         const option = make('label', 'pr-review-choice');
         option.append(choice, make('span', '', caption));
         optionsBox.append(option);
@@ -1435,9 +1541,11 @@
       form.addEventListener('submit', event => {
         event.preventDefault();
         const decision = form.elements.decision.value;
-        const result = this.act('review', { decision, body: review.field.value }, decisions.find(([key]) => key === decision)[1]);
+        // 若仍带有过期版本标记且未重新确认，强制以原绑定版本送交平台拦截，避免旧稿误批新版。
+        const submittedVersion = staleNotice ? savedVersion : (this.drafts['review-version'] || currentVersion);
+        const result = this.act('review', { decision, body: review.field.value, version: submittedVersion }, decisions.find(([key]) => key === decision)[1]);
         if (result.ok) {
-          for (const key of ['review-body', 'review-decision', 'review-open']) delete this.drafts[key];
+          for (const key of ['review-body', 'review-decision', 'review-open', 'review-version']) delete this.drafts[key];
           this.selectTab('conversation');
         }
       });
@@ -1446,11 +1554,13 @@
       const toggle = button('审核改动', () => {
         form.hidden = !form.hidden;
         this.drafts['review-open'] = !form.hidden;
+        if (!form.hidden && !staleDraft) this.drafts['review-version'] = { ...currentVersion };
         toggle.setAttribute('aria-expanded', String(!form.hidden));
         if (!form.hidden) review.field.focus();
       }, 'button primary small');
       toggle.id = 'pr-start-review';
       form.hidden = !this.drafts['review-open'];
+      if (!form.hidden && !savedVersion) this.drafts['review-version'] = { ...currentVersion };
       toggle.setAttribute('aria-expanded', String(!form.hidden));
       toggle.setAttribute('aria-controls', form.id);
       side.append(optionsBox, submit);
@@ -1491,10 +1601,12 @@
       return add;
     }
 
+    /** 活动记录仅呈现系统与状态变更摘要，过滤已在上方讨论区完整展示的普通评论与回复，避免全文双写。 */
     renderTimeline(container, request) {
       const section = make('section', 'pr-timeline');
       section.append(make('h4', '', '活动记录'));
-      for (const event of request.timeline) {
+      const events = request.timeline.filter(event => !['comment', 'reply'].includes(event.kind));
+      for (const event of events) {
         section.append(make('p', '', new Date(event.timestamp).toLocaleTimeString('zh-CN', { hour12: false }) + ' · ' + actorName(event.actor) + '：' + event.message));
       }
       container.append(section);
