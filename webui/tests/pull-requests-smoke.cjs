@@ -1016,7 +1016,190 @@ test('T1.3：两步创建流、P2 跨分支草稿与删分支选项隔离、P4 �
   assert.match(await page.locator('#pr-create-alert').textContent(), /已有指向其他目标的开放合并请求 !1（→ dev）/);
   await page.locator('#pr-target').selectOption('dev');
   await page.locator('#pr-open-duplicate').click();
+  assert.equal(await page.locator('#pr-detail').isVisible(), true);
+  assert.equal(await page.locator('#pr-request-title').isVisible(), true);
+  assert.equal(await page.locator('.pr-create-page').isHidden(), true);
   assert.match(await page.locator('#pr-request-title').textContent(), /自定义 A 标题 !1/);
+});
+
+test('T1.3 返修回归（A1-02/A1-05）：填单关闭后删目标重入阻断、两步重复与其他目标原 MR 链接直达详情', async t => {
+  const page = await open(t, { width: 390, height: 844 });
+  await command(page, 'git switch dev');
+  await command(page, 'git switch -c aaa');
+  await page.locator('#file-editor').fill('排序首位分支 aaa\n');
+  for (const text of ['git add hello.txt', 'git commit -m "aaa 提交"', 'git push -u origin aaa']) await command(page, text);
+  await feature(page);
+
+  // A1-02（T1.3）：先从终端进入 feature-order -> dev 填单步并填写草稿，再关闭弹窗删除远程 dev，重开弹窗必须退回比较步并阻断
+  const oldPushBtn = page.locator('.terminal-mr-shortcut').last().getByRole('button', { name: /为 feature-order 创建合并请求（→ dev）/ });
+  await oldPushBtn.click();
+  assert.equal(await page.locator('#pr-create-form').isVisible(), true);
+  await page.locator('#pr-create-title').fill('保留中的 dev 组合草稿');
+  await close(page);
+  await command(page, 'git push origin --delete dev');
+
+  const nextIdBefore = (await state(page)).pullRequests.nextId;
+  const undoBefore = await page.locator('#pr-undo').getAttribute('title');
+  await openPR(page);
+  assert.equal(await page.locator('#pr-create-compare').isVisible(), true);
+  assert.equal(await page.locator('#pr-create-form').isHidden(), true);
+  assert.equal(await page.locator('#pr-target').inputValue(), '');
+  assert.match(await page.locator('#pr-create-summary').textContent(), /原目标分支 dev 已在远程删除/);
+  assert.equal(await page.locator('#pr-compare-continue').isDisabled(), true);
+  assert.equal((await state(page)).pullRequests.nextId, nextIdBefore);
+  assert.equal(await page.locator('#pr-undo').getAttribute('title'), undoBefore);
+
+  // 未恢复 dev 前，手动改选有效目标 main 才允许继续（不串入 dev 组合草稿）；恢复 dev 后选回 dev 仍保留原草稿
+  await page.locator('#pr-target').selectOption('main');
+  assert.equal(await page.locator('#pr-compare-continue').isEnabled(), true);
+  await page.locator('#pr-compare-continue').click();
+  assert.notEqual(await page.locator('#pr-create-title').inputValue(), '保留中的 dev 组合草稿');
+
+  // 恢复远程 dev 后选回 feature-order -> dev 仍能恢复原合法草稿并创建 !1
+  await close(page);
+  await command(page, 'git switch dev');
+  await command(page, 'git push -u origin dev');
+  await openPR(page);
+  await page.locator('#pr-change-branches').click();
+  await page.locator('#pr-target').selectOption('dev');
+  await page.locator('#pr-compare-continue').click();
+  assert.equal(await page.locator('#pr-create-title').inputValue(), '保留中的 dev 组合草稿');
+  await page.locator('#pr-create-submit').click();
+  assert.match(await page.locator('#pr-request-title').textContent(), /保留中的 dev 组合草稿 !1/);
+
+  // A1-05（1）Step 1 同源同目标重复链接直达 !1 概览
+  const undoAfterCreate = await page.locator('#pr-undo').getAttribute('title');
+  const nextIdAfterCreate = (await state(page)).pullRequests.nextId;
+  await page.locator('#pr-new-detail').click();
+  await page.locator('#pr-source').selectOption('feature-order');
+  await page.locator('#pr-target').selectOption('dev');
+  await page.locator('#pr-open-duplicate').click();
+  assert.equal(await page.locator('#pr-detail').isVisible(), true);
+  assert.equal(await page.locator('#pr-request-title').isVisible(), true);
+  assert.equal(await page.locator('#pr-tab-conversation').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.pr-create-page').isHidden(), true);
+  assert.match(await page.locator('#pr-request-title').textContent(), /!1/);
+  assert.equal((await state(page)).pullRequests.nextId, nextIdAfterCreate);
+  assert.equal(await page.locator('#pr-undo').getAttribute('title'), undoAfterCreate);
+
+  // A1-05（2）Step 1 同源其他目标提醒内的「查看 !1」链接直达 !1 概览
+  await page.locator('#pr-new-detail').click();
+  await page.locator('#pr-source').selectOption('feature-order');
+  await page.locator('#pr-target').selectOption('main');
+  await page.locator('#pr-create-alert').getByRole('button', { name: '查看 !1' }).click();
+  assert.equal(await page.locator('#pr-detail').isVisible(), true);
+  assert.equal(await page.locator('#pr-request-title').isVisible(), true);
+  assert.equal(await page.locator('#pr-tab-conversation').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.pr-create-page').isHidden(), true);
+  assert.match(await page.locator('#pr-request-title').textContent(), /!1/);
+  assert.equal((await state(page)).pullRequests.nextId, nextIdAfterCreate);
+  assert.equal(await page.locator('#pr-undo').getAttribute('title'), undoAfterCreate);
+
+  // A1-05（3）从旧终端入口进入 Step 2 填写步后点击 #pr-compose-open-duplicate 直达 !1 概览
+  await close(page);
+  await oldPushBtn.click();
+  assert.equal(await page.locator('#pr-create-form').isVisible(), true);
+  assert.equal(await page.locator('#pr-compose-open-duplicate').isVisible(), true);
+  await page.locator('#pr-compose-open-duplicate').click();
+  assert.equal(await page.locator('#pr-detail').isVisible(), true);
+  assert.equal(await page.locator('#pr-request-title').isVisible(), true);
+  assert.equal(await page.locator('#pr-tab-conversation').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.pr-create-page').isHidden(), true);
+  assert.match(await page.locator('#pr-request-title').textContent(), /!1/);
+  assert.equal((await state(page)).pullRequests.nextId, nextIdAfterCreate);
+  assert.equal(await page.locator('#pr-undo').getAttribute('title'), undoAfterCreate);
+});
+
+test('T1.3 返修回归（A1-03/A1-06/A1-07）：390px 长输入不溢出、取消自动草稿持久化与 160 字符草稿边界', async t => {
+  const page = await open(t, { width: 390, height: 844 });
+  // A1-06：单提交为 Draft: Order 时，取消草稿复选框后切换预览与返回分支组合均不回弹，且最终按就绪创建
+  await command(page, 'git switch dev');
+  await command(page, 'git switch -c feature-draft');
+  await page.locator('#file-editor').fill('草稿自动标题测试\n');
+  for (const text of ['git add hello.txt', 'git commit -m "Draft: Order"', 'git push -u origin feature-draft']) await command(page, text);
+  await page.locator('.terminal-mr-shortcut').last().locator('.terminal-mr-btn').click();
+  assert.equal(await page.locator('#pr-create-title').inputValue(), 'Draft: Order');
+  assert.equal(await page.locator('#pr-create-draft').isChecked(), true);
+  await page.locator('#pr-create-draft').uncheck();
+  assert.equal(await page.locator('#pr-create-title').inputValue(), 'Order');
+  assert.equal(await page.locator('#pr-create-draft').isChecked(), false);
+  await page.locator('#pr-create-preview').getByRole('button', { name: '提交（1）' }).click();
+  assert.equal(await page.locator('#pr-create-title').inputValue(), 'Order');
+  assert.equal(await page.locator('#pr-create-draft').isChecked(), false);
+  await page.locator('#pr-change-branches').click();
+  await page.locator('#pr-source').selectOption('dev');
+  await page.locator('#pr-source').selectOption('feature-draft');
+  await page.locator('#pr-compare-continue').click();
+  assert.equal(await page.locator('#pr-create-title').inputValue(), 'Order');
+  assert.equal(await page.locator('#pr-create-draft').isChecked(), false);
+  await page.locator('#pr-create-submit').click();
+  assert.match(await page.locator('#pr-request-title').textContent(), /^Order !1$/);
+  assert.equal((await state(page)).pullRequests.requests[0].draft, false);
+  await close(page);
+
+  // A1-07 & A1-03：推送 56 字符合法长分支，同时验证 160/153 字符加去草稿前缀及 390px 填写步与比较步零溢出
+  const longBranch = 'f' + 'x'.repeat(55);
+  await command(page, 'git switch dev');
+  await command(page, 'git switch -c ' + longBranch);
+  await page.locator('#file-editor').fill('长度与断行回归\n');
+  for (const text of ['git add hello.txt', 'git commit -m "长度测试提交"', 'git push -u origin ' + longBranch]) await command(page, text);
+  await page.locator('.terminal-mr-shortcut').last().locator('.terminal-mr-btn').click();
+  assert.equal(await page.locator('#pr-create-form').isVisible(), true);
+
+  // A1-03（填写步）：56 字符长分支在 390px 下 #pr-panel 宽差 <= 1px
+  const composeOverflow = await page.locator('#pr-panel').evaluate(el => el.scrollWidth - el.clientWidth);
+  assert.ok(composeOverflow <= 1, '390px 填写步长分支 #pr-panel 不能横向溢出：' + composeOverflow);
+
+  // A1-07（160 字符 + Draft: = 167）：保留完整标题、提示超限、禁用提交且 Enter/submit 不调用平台不污撤销栈
+  const title160 = 'a'.repeat(160);
+  const undoBeforeOver = await page.locator('#pr-undo').getAttribute('title');
+  const reqCountBeforeOver = (await state(page)).pullRequests.requests.length;
+  await page.locator('#pr-create-title').fill(title160);
+  await page.locator('#pr-create-draft').check();
+  assert.equal(await page.locator('#pr-create-title').inputValue(), 'Draft: ' + title160);
+  assert.equal(await page.locator('#pr-create-title-error').isVisible(), true);
+  assert.match(await page.locator('#pr-create-title-error').textContent(), /167.*160/);
+  assert.equal(await page.locator('#pr-create-submit').isDisabled(), true);
+  await page.locator('#pr-create-title').press('Enter');
+  await page.locator('#pr-create-form').evaluate(form => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  assert.equal(await page.locator('#pr-undo').getAttribute('title'), undoBeforeOver);
+  assert.equal((await state(page)).pullRequests.requests.length, reqCountBeforeOver);
+
+  // 取消草稿后恢复 160 字符，提示消失且可提交
+  await page.locator('#pr-create-draft').uncheck();
+  assert.equal(await page.locator('#pr-create-title').inputValue(), title160);
+  assert.equal(await page.locator('#pr-create-title-error').isHidden(), true);
+  assert.equal(await page.locator('#pr-create-submit').isEnabled(), true);
+
+  // 153 字符 + Draft: 恰为 160 字符，可通过按钮正常创建草稿 MR !2
+  const title153 = 'a'.repeat(153);
+  await page.locator('#pr-create-title').fill(title153);
+  await page.locator('#pr-create-draft').check();
+  assert.equal(await page.locator('#pr-create-title').inputValue(), 'Draft: ' + title153);
+  assert.equal(await page.locator('#pr-create-title-error').isHidden(), true);
+  assert.equal(await page.locator('#pr-create-submit').isEnabled(), true);
+  await page.locator('#pr-create-submit').click();
+  assert.match(await page.locator('#pr-request-title').textContent(), /!2$/);
+  assert.equal((await state(page)).pullRequests.requests[1].draft, true);
+  assert.equal((await state(page)).pullRequests.requests[1].title.length, 160);
+
+  // 用 125 个 t 作为标题创建指向 main 的 !3（同源多目标 + Enter 创建合法 125 字标题）
+  await page.locator('#pr-new-detail').click();
+  await page.locator('#pr-source').selectOption(longBranch);
+  await page.locator('#pr-target').selectOption('main');
+  await page.locator('#pr-compare-continue').click();
+  const title125 = 't'.repeat(125);
+  await page.locator('#pr-create-title').fill(title125);
+  await page.locator('#pr-create-title').press('Enter');
+  assert.match(await page.locator('#pr-request-title').textContent(), /!3$/);
+
+  // A1-03（比较步）：再次新建 longBranch -> main 触发 125 字重复 MR 提示，#pr-panel 宽差 <= 1px
+  await page.locator('#pr-new-detail').click();
+  await page.locator('#pr-source').selectOption(longBranch);
+  await page.locator('#pr-target').selectOption('main');
+  assert.equal(await page.locator('#pr-open-duplicate').isVisible(), true);
+  const compareOverflow = await page.locator('#pr-panel').evaluate(el => el.scrollWidth - el.clientWidth);
+  assert.ok(compareOverflow <= 1, '390px 比较步 125 字重复标题提示 #pr-panel 不能横向溢出：' + compareOverflow);
 });
 
 test('T1.4：S1 旧稿不批新版、S2 删源禁批、P1 回退不误合并、活动流去重、经办人调整与提交倒序', async t => {

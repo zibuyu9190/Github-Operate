@@ -233,11 +233,16 @@
       const main = make('div', 'pr-create-main');
       this.title = input('input', 'pr-create-title', 160);
       this.title.required = true; this.title.placeholder = '简要说明本次修改的目的，例如：feat: 订单提交校验';
+      this.titleError = make('p', 'pr-field-error');
+      this.titleError.id = 'pr-create-title-error';
+      this.titleError.setAttribute('role', 'alert');
+      this.titleError.hidden = true;
       this.bodyInput = input('textarea', 'pr-create-body', 4000);
       this.bodyInput.placeholder = '改动背景、实现要点、自测验证方式与结果、需要关注的风险';
       this.draft = input('input', 'pr-create-draft'); this.draft.type = 'checkbox';
       main.append(
         label('标题', this.title),
+        this.titleError,
         label('标记为草稿（Draft：暂不送审，准备好后再开启审批）', this.draft),
         label('描述与验证记录', this.bodyInput)
       );
@@ -295,6 +300,8 @@
       this.draft.addEventListener('change', () => {
         const draft = this.compose;
         draft.draft = this.draft.checked;
+        // 显式切换草稿标记即视为已调整当前分支组合的标题/草稿状态，避免重绘时被自动标题覆盖。
+        draft.titleTouched = true;
         const baseTitle = stripDraftPrefix(this.title.value);
         this.title.value = this.draft.checked ? (baseTitle ? 'Draft: ' + baseTitle : 'Draft: ') : baseTitle;
         draft.title = this.title.value;
@@ -306,7 +313,13 @@
       this.squashInput.addEventListener('change', () => { this.compose.squash = this.squashInput.checked; });
       for (const [key, field] of [['source', this.source], ['target', this.target]]) {
         field.addEventListener('change', () => {
-          this.composeRoute[key] = field.value;
+          const remoteBranches = this.platform.sim.state.remote.branches;
+          if (field.value) {
+            this.composeRoute[key] = field.value;
+            field.querySelector('option[value=""]')?.remove();
+          }
+          if (this.source.value && Object.hasOwn(remoteBranches, this.source.value)) this.composeRoute.source = this.source.value;
+          if (this.target.value && Object.hasOwn(remoteBranches, this.target.value)) this.composeRoute.target = this.target.value;
           this.syncCreatePreview();
         });
       }
@@ -316,7 +329,8 @@
         const source = this.source.value, target = this.target.value;
         const preview = this.platform.preview(source, target);
         this.lastCreatePreview = preview;
-        if (!preview.ok || !stripDraftPrefix(this.title.value)) {
+        const titleValue = this.title.value;
+        if (!preview.ok || !stripDraftPrefix(titleValue) || titleValue.length > 160) {
           this.syncCreatePreview(preview);
           return;
         }
@@ -405,16 +419,26 @@
 
     openRequest(id) {
       if (!this.platform.data.requests.some(item => item.id === id)) {
-        this.creating = false; this.selected = null;
-        if (this.host) this.host.open('pr');
+        this.creating = false; this.createStep = 'compare'; this.selected = null;
+        if (this.isActive()) this.update();
+        else if (this.host) this.host.open('pr');
         else this.open();
         this.feedback.textContent = '合并请求 !' + id + ' 已不存在（可能已被撤销或重置），已返回列表。';
         this.feedback.classList.add('error');
+        this.scroller.scrollTop = 0;
+        this.focusPage('list');
         return;
       }
-      this.selected = id; this.creating = false; this.tab = 'conversation';
-      if (this.host) this.host.open('pr');
-      else this.open();
+      this.selected = id; this.creating = false; this.createStep = 'compare'; this.tab = 'conversation';
+      // 弹窗已处于 MR 页签时 host.open('pr') 不会重复触发 onShow，须主动重绘详情页并隐藏创建页。
+      if (this.isActive()) {
+        this.feedback.textContent = '';
+        this.update();
+      } else if (this.host) {
+        this.host.open('pr');
+      } else {
+        this.open();
+      }
       this.scroller.scrollTop = 0;
       this.focusPage('detail');
     }
@@ -775,15 +799,36 @@
     }
 
     renderCreate(actor) {
-      const branches = Object.keys(this.platform.sim.state.remote.branches).sort().map(name => [name, name]);
+      const remoteBranches = this.platform.sim.state.remote.branches;
+      const branches = Object.keys(remoteBranches).sort().map(name => [name, name]);
       const current = this.readBranch();
-      const defaultSource = current && current !== 'main' && current !== 'dev' && branches.some(([name]) => name === current)
-        ? current : branches.find(([name]) => !['main', 'dev'].includes(name))?.[0];
+      const defaultSource = current && current !== 'main' && current !== 'dev' && Object.hasOwn(remoteBranches, current)
+        ? current : branches.find(([name]) => !['main', 'dev'].includes(name))?.[0] || branches[0]?.[0] || '';
       const route = this.composeRoute;
-      options(this.source, branches, route.source || defaultSource);
-      options(this.target, branches, route.target || (this.source.value === 'dev' ? 'main' : 'dev'));
-      route.source = this.source.value;
-      route.target = this.target.value;
+      const missingSource = Boolean(route.source && !Object.hasOwn(remoteBranches, route.source));
+      const missingTarget = Boolean(route.target && !Object.hasOwn(remoteBranches, route.target));
+      const sourceValue = missingSource ? '' : (route.source || defaultSource);
+      const defaultTarget = Object.hasOwn(remoteBranches, 'dev') && sourceValue !== 'dev'
+        ? 'dev'
+        : Object.hasOwn(remoteBranches, 'main') && sourceValue !== 'main'
+          ? 'main'
+          : (branches.find(([name]) => name !== sourceValue)?.[0] || branches[0]?.[0] || '');
+      const targetValue = missingTarget ? '' : (route.target || defaultTarget);
+      const sourceRows = missingSource
+        ? [['', '原来源分支 ' + route.source + ' 已删除，请重新选择'], ...branches]
+        : branches;
+      const targetRows = missingTarget
+        ? [['', '原目标分支 ' + route.target + ' 已删除，请重新选择'], ...branches]
+        : branches;
+      options(this.source, sourceRows, sourceValue);
+      options(this.target, targetRows, targetValue);
+      // 已选来源或目标在远程消失时，不静默替换成排序首项，而是强制退回比较步并阻断提交直到重新选择。
+      if (missingSource || missingTarget) {
+        this.createStep = 'compare';
+      } else {
+        route.source = this.source.value;
+        route.target = this.target.value;
+      }
 
       const isCompare = this.createStep === 'compare';
       this.compareSection.hidden = !isCompare;
@@ -818,8 +863,14 @@
 
     syncCreateSubmitState() {
       const ok = Boolean(this.lastCreatePreview?.ok);
+      const titleValue = this.title.value;
+      const tooLong = titleValue.length > 160;
+      this.titleError.hidden = !tooLong;
+      this.titleError.textContent = tooLong
+        ? '当前标题共 ' + titleValue.length + ' 个字符（含草稿前缀），超过平台 160 字符上限，请精简标题或取消草稿标记后再创建。'
+        : '';
       this.compareContinue.disabled = !ok;
-      this.createSubmit.disabled = !ok || !stripDraftPrefix(this.title.value);
+      this.createSubmit.disabled = !ok || !stripDraftPrefix(titleValue) || tooLong;
     }
 
     renderRouteAlert(container, source, target, preview) {
@@ -853,13 +904,18 @@
     syncCreatePreview(precomputed = null) {
       const source = this.source.value, target = this.target.value;
       const remote = this.platform.sim.state.remote;
-      const tipFor = branch => {
+      const missingSourceName = !source && this.composeRoute.source && !Object.hasOwn(remote.branches, this.composeRoute.source)
+        ? this.composeRoute.source : '';
+      const missingTargetName = !target && this.composeRoute.target && !Object.hasOwn(remote.branches, this.composeRoute.target)
+        ? this.composeRoute.target : '';
+      const tipFor = (branch, missingName) => {
+        if (missingName) return '原分支 ' + missingName + ' 已在远程删除，请重新选择有效分支';
         const id = remote.branches[branch];
         const commit = id && remote.commits[id];
         return commit ? '最新提交 ' + commit.id + ' · ' + commit.message.split(/\r?\n/)[0] : '未在远程找到该分支';
       };
-      this.sourceTip.textContent = tipFor(source);
-      this.targetTip.textContent = tipFor(target);
+      this.sourceTip.textContent = tipFor(source, missingSourceName);
+      this.targetTip.textContent = tipFor(target, missingTargetName);
       this.composeRouteText.replaceChildren(
         make('code', 'pr-ref', source || '未选择'),
         make('span', 'pr-route-arrow', ' → '),
@@ -874,7 +930,14 @@
 
       const preview = precomputed || this.platform.preview(source, target);
       this.lastCreatePreview = preview;
-      const summaryText = !preview.ok
+      const missingNotice = missingSourceName && missingTargetName
+        ? '原来源分支 ' + missingSourceName + ' 与原目标分支 ' + missingTargetName + ' 均已在远程删除，请重新选择有效分支后再继续。'
+        : missingSourceName
+          ? '原来源分支 ' + missingSourceName + ' 已在远程删除，请重新选择有效来源分支后再继续。'
+          : missingTargetName
+            ? '原目标分支 ' + missingTargetName + ' 已在远程删除，请重新选择有效目标分支后再继续。'
+            : '';
+      const summaryText = missingNotice || (!preview.ok
         ? preview.error
         : [
             '将把 ' + preview.commits.length + ' 个提交、' + preview.files.length + ' 个文件（+' + preview.added + ' −' + preview.removed + '）合并至 ' + target,
@@ -883,7 +946,7 @@
               : preview.behind
                 ? '来源分支落后于 ' + target + '，合并前需同步目标分支'
                 : ''
-          ].filter(Boolean).join(' · ');
+          ].filter(Boolean).join(' · '));
 
       for (const summaryEl of [this.createRouteSummary, this.composeRouteSummary]) {
         summaryEl.classList.toggle('is-error', !preview.ok);

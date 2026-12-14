@@ -89,7 +89,7 @@
 .pr-empty { padding: 36px 20px; text-align: center; display: grid; gap: 8px; }
 
 /* 徽章与统计 */
-.pr-ref { padding: 1px 6px; border-radius: 4px; background: var(--gl-blue-soft, #dbeafe); color: #145399; font: 600 12px var(--mono, monospace); }
+.pr-ref { max-width: 100%; min-width: 0; padding: 1px 6px; border-radius: 4px; background: var(--gl-blue-soft, #dbeafe); color: #145399; font: 600 12px var(--mono, monospace); overflow-wrap: anywhere; word-break: break-word; }
 .pr-status, .pr-check-badge, .pr-mini-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: #ececef; color: #4c4b51; font-size: 11.5px; font-weight: 650; white-space: nowrap; }
 .pr-status.open, .pr-check-badge.success, .pr-mini-pill.success { background: #c3e6cd; color: #106837; }
 .pr-status.merged, .pr-mini-pill.merged { background: #e1d8f9; color: #5943b6; }
@@ -111,24 +111,28 @@
 .pr-step-item { padding: 3px 9px; border: 1px solid var(--gl-border); border-radius: 999px; background: var(--gl-canvas); color: var(--gl-muted); font-weight: 600; }
 .pr-step-item.is-active { border-color: var(--gl-blue); background: var(--gl-blue-soft); color: #145399; }
 .pr-step-item.is-done { border-color: #96d9ad; background: #ecfdf3; color: #106837; }
-.pr-route-card { padding: 12px 14px; border: 1px solid var(--gl-border); border-radius: 8px; background: var(--gl-canvas); margin-bottom: 14px; }
-.pr-route-col { flex: 1 1 200px; min-width: 0; }
+.pr-route-card { max-width: 100%; min-width: 0; padding: 12px 14px; border: 1px solid var(--gl-border); border-radius: 8px; background: var(--gl-canvas); margin-bottom: 14px; }
+.pr-route-col { flex: 1 1 200px; min-width: 0; max-width: 100%; }
 .pr-branch-tip { margin: 4px 0 0; color: var(--gl-muted); font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .pr-route-arrow { font-weight: 700; color: var(--gl-muted); }
-.pr-route-summary { margin: 8px 0 0; font-size: 12.5px; font-weight: 600; color: #106837; }
+.pr-route-summary { margin: 8px 0 0; font-size: 12.5px; font-weight: 600; color: #106837; overflow-wrap: anywhere; }
 .pr-route-summary.is-warning { color: #8f4700; }
 .pr-route-summary.is-error { color: #ae1800; }
-.pr-route-alert { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-top: 10px; padding: 8px 10px; border: 1px solid var(--gl-border); border-radius: 6px; font-size: 12px; line-height: 1.55; }
+.pr-route-alert { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; max-width: 100%; min-width: 0; margin-top: 10px; padding: 8px 10px; border: 1px solid var(--gl-border); border-radius: 6px; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.pr-route-alert > span { flex: 1 1 180px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.pr-route-alert .button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .pr-route-alert[hidden] { display: none !important; }
 .pr-route-alert.is-error { border-color: #f8b4a8; background: #fef1ef; color: #ae1800; }
 .pr-route-alert.is-info { border-color: #bfdbfe; background: #eff6ff; color: #1e3a8a; }
 .pr-compare-actions { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--gl-border); }
-.pr-compose-route-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-.pr-compose-route-text { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.pr-compose-route-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; max-width: 100%; min-width: 0; }
+.pr-compose-route-text { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; flex: 1 1 180px; min-width: 0; max-width: 100%; }
 .pr-assignee-hint { margin: -2px 0 12px; }
 .pr-create-footer { margin-top: 16px; padding: 12px 14px; border: 1px solid var(--gl-border); border-radius: 8px; background: var(--gl-canvas); }
 .pr-create-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(240px, 320px); gap: 16px; align-items: start; }
-.pr-create-main, .pr-create-aside { padding: 14px 16px; border: 1px solid var(--gl-border); border-radius: 8px; background: var(--gl-canvas); }
+.pr-create-main, .pr-create-aside { min-width: 0; max-width: 100%; padding: 14px 16px; border: 1px solid var(--gl-border); border-radius: 8px; background: var(--gl-canvas); }
+.pr-field-error { margin: -2px 0 8px; padding: 6px 9px; border: 1px solid #f8b4a8; border-radius: 6px; background: #fef1ef; color: #ae1800; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.pr-field-error[hidden] { display: none !important; }
 .pr-create-aside h4, .pr-option-group h4 { margin: 0 0 8px; font-size: 13px; }
 .pr-option-group { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--gl-border); }
 .pr-reviewer-picks { display: grid; gap: 6px; }
@@ -169,10 +173,11 @@
 .pr-edit { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--gl-border); }
 .pr-description, .pr-thread p, .pr-timeline p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.65; }
 .pr-actions, .pr-form-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.pr-field { display: grid; gap: 5px; margin: 8px 0; font-size: 12px; font-weight: 600; }
+.pr-field { display: grid; gap: 5px; min-width: 0; max-width: 100%; margin: 8px 0; font-size: 12px; font-weight: 600; }
+.pr-field > span { min-width: 0; overflow-wrap: anywhere; }
 .pr-field:has(input[type="checkbox"]) { display: flex; flex-direction: row-reverse; align-items: center; justify-content: flex-end; gap: 8px; font-weight: 500; cursor: pointer; }
 .pr-create-main .pr-actions { margin-top: 12px; }
-.pr-field input:not([type="checkbox"]), .pr-field textarea, .pr-field select { width: 100%; min-width: 0; border: 1px solid #bfbfc3; border-radius: 6px; padding: 8px; background: var(--gl-canvas); color: var(--gl-ink); font: inherit; font-size: 13px; }
+.pr-field input:not([type="checkbox"]), .pr-field textarea, .pr-field select { width: 100%; max-width: 100%; min-width: 0; border: 1px solid #bfbfc3; border-radius: 6px; padding: 8px; background: var(--gl-canvas); color: var(--gl-ink); font: inherit; font-size: 13px; }
 .pr-field textarea { min-height: 82px; resize: vertical; line-height: 1.6; }
 .pr-field input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--gl-blue); }
 .pr-form-row .pr-field { flex: 1 1 180px; }
