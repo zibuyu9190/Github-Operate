@@ -441,3 +441,109 @@ test('合并选项：支持自动删除远程来源分支与压缩预设，公�
   pub.act('merge', { id: pubId, strategy: 'merge', deleteSource: true });
   assert.equal(Object.hasOwn(pub.sim.state.remote.branches, 'dev'), true);
 });
+
+test('P1 来源回退与二次同步及目标无关推进均不误判为外部合并，真实合入后才标记已合并', () => {
+  const f = fixture(); f.feature(); const id = f.create();
+  const current = () => f.platform.request(id);
+  f.act('comment', { id, body: '保留的历史讨论', path: 'order.txt', line: 1, thread: true }, 'remote');
+  // 模拟来源强制回退到 dev 起点 C2，目标 dev 未接收 C3
+  f.run('git reset --hard dev');
+  f.run('git push --force-with-lease');
+  f.platform.sync();
+  assert.equal(current().status, 'open');
+  assert.equal(current().merged, null);
+  assert.equal(current().comments.length, 1);
+  // 来源无待合入提交时不能批准，但仍可普通评论
+  f.act('review', { id, decision: 'approve' }, 'remote', false);
+  f.act('comment', { id, body: '发现分支已回退，请重新推送', thread: false }, 'remote');
+  // 二次同步（等价于执行 git status 等无变更命令）不得误判为外部合并
+  f.platform.sync();
+  assert.equal(current().status, 'open');
+  // 目标分支新增无关提交 C4 仍不得误判为已合并
+  f.sim.simulateRemote('dev');
+  f.platform.sync();
+  assert.equal(current().status, 'open');
+  assert.equal(current().merged, null);
+  // 来源重新推送新提交后，再通过本地合入 dev 并推送，才应标为外部已合并并保留新提交范围
+  f.sim.editFile('order.txt', '恢复订单提交\n');
+  f.run('git add .'); f.run('git commit -m "恢复功能"'); f.run('git push');
+  f.platform.sync();
+  assert.equal(current().status, 'open');
+  const resumedHead = current().head;
+  f.run('git fetch'); f.run('git switch dev'); f.run('git merge --ff-only origin/dev');
+  f.run('git merge --no-ff feature-order'); f.run('git push');
+  f.platform.sync();
+  assert.equal(current().status, 'merged');
+  assert.equal(current().merged.strategy, 'external');
+  assert.equal(f.platform.inspect(current()).commits.some(item => item.id === resumedHead), true);
+
+  // 已关闭 PR 来源回退（非外部合入）重开时提示“没有尚未合入目标的提交”而非“已合入”
+  const g = fixture(); g.feature(); const cid = g.create();
+  g.act('close', { id: cid }, 'local');
+  g.run('git reset --hard dev'); g.run('git push --force-with-lease');
+  const closedState = g.platform.reopenState(g.platform.request(cid));
+  assert.equal(closedState.canReopen, false);
+  assert.equal(closedState.reason, 'no-commits');
+  const reopenRes = g.act('reopen', { id: cid }, 'local', false);
+  assert.match(reopenRes.output, /没有尚未合入目标的提交/);
+  assert.doesNotMatch(reopenRes.output, /来源提交已合入目标/);
+});
+
+test('S2 缺失远程分支时禁止正式批准且 null 不计入有效批准，恢复后须重审；S1 精确校验 mergeBase 版本', () => {
+  const f = fixture(); f.feature(); const id = f.create();
+  const current = () => f.platform.request(id);
+  const initialVersion = { head: current().head, base: current().base, mergeBase: f.platform.inspect(current()).mergeBase };
+  // 精确版本校验：mergeBase 不一致时拒绝审核且回滚
+  const beforeMismatch = f.sim.snapshot();
+  const mismatch = f.act('review', { id, decision: 'approve', version: { ...initialVersion, mergeBase: 'C1' } }, 'remote', false);
+  assert.match(mismatch.output, /版本已变化/);
+  assert.deepEqual(f.sim.snapshot(), beforeMismatch);
+
+  // 删除远程来源分支后，禁止批准与要求修改，但允许普通评论与审核评论
+  f.run('git push origin --delete feature-order');
+  f.platform.sync();
+  assert.equal(current().head, null);
+  const beforeMissing = f.sim.snapshot();
+  assert.match(f.act('review', { id, decision: 'approve' }, 'remote', false).output, /不可用/);
+  assert.match(f.act('review', { id, decision: 'changes', body: '分支没了' }, 'remote', false).output, /不可用/);
+  assert.deepEqual(f.sim.snapshot(), beforeMissing);
+  assert.equal(f.platform.eligibility(current(), 'integrator').approvals.length, 0);
+  f.act('comment', { id, body: '请重新推送来源分支', thread: false }, 'remote');
+
+  // 即使历史中人为存在空版本批准记录，eligibility 也不得将 null === null 计为有效批准
+  current().reviews.push({ actor: 'remote', decision: 'approve', body: '', head: null, mergeBase: null });
+  assert.equal(f.platform.eligibility(current(), 'integrator').approvals.length, 0);
+
+  // 恢复推送后仍无有效批准，需重新批准
+  f.run('git push -u origin feature-order');
+  f.platform.sync();
+  assert.equal(f.platform.eligibility(current(), 'integrator').approvals.length, 0);
+  f.act('review', { id, decision: 'approve', version: { head: current().head, base: current().base, mergeBase: f.platform.inspect(current()).mergeBase } }, 'remote');
+  assert.equal(f.platform.eligibility(current(), 'integrator').approvals.length, 1);
+});
+
+test('经办人（Assignee）默认归发起人并支持调整，拒绝非法身份，且不授予自批或越权合并', () => {
+  const f = fixture(); f.feature();
+  for (const bad of [['local'], [123], { toString: () => 'remote' }, 'nobody', '__proto__']) {
+    const before = f.sim.snapshot();
+    f.act('create', { title: '非法经办人', source: 'feature-order', target: 'dev', assignee: bad }, 'local', false);
+    assert.deepEqual(f.sim.snapshot(), before);
+  }
+  const id = f.create();
+  assert.equal(f.platform.request(id).assignee, 'local');
+  // 协作者非发起人且非负责人，不能修改经办人
+  f.act('assignee', { id, assignee: 'remote' }, 'remote', false);
+  // 发起人可将经办人改为协作者或清空
+  f.act('assignee', { id, assignee: 'remote' }, 'local');
+  assert.equal(f.platform.request(id).assignee, 'remote');
+  assert.ok(f.platform.request(id).timeline.some(item => item.message.includes('更新经办人：模拟协作者')));
+  f.act('assignee', { id, assignee: '' }, 'integrator');
+  assert.equal(f.platform.request(id).assignee, null);
+  assert.ok(f.platform.request(id).timeline.some(item => item.message.includes('更新经办人：未指派')));
+  // 将经办人指派给发起人或协作者，仍遵守作者禁自批、仅负责人可合并
+  f.act('assignee', { id, assignee: 'remote' }, 'local');
+  f.act('review', { id, decision: 'approve' }, 'local', false);
+  f.ready(id);
+  f.act('merge', { id }, 'remote', false);
+  f.act('merge', { id }, 'integrator');
+});

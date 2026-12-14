@@ -28,6 +28,13 @@
     }
     return result;
   };
+  /** 经办人仅标明跟进责任人，不赋予额外审批或合并权限；留空表示未指派。 */
+  const normalizeAssignee = (value, fallback = null) => {
+    if (value === undefined) return fallback;
+    if (value === null || value === '') return null;
+    if (typeof value !== 'string' || !own(ACTORS, value)) throw new Error('经办人身份无效。');
+    return value;
+  };
 
   function text(value, label, maximum, required = true) {
     if (typeof value !== 'string' || value.length > maximum || (required && !value.trim())) {
@@ -62,11 +69,25 @@
 
     /** 推送只更新开放 PR；外部合并冻结合入前的比较范围，保留可供复查的文件与提交历史。 */
     sync() {
-      const { branches } = this.sim.state.remote;
+      const { branches, commits } = this.sim.state.remote;
+      const repository = this.repository();
       for (const request of this.data.requests.filter(item => item.status === 'open')) {
         const head = own(branches, request.source) ? branches[request.source] : null;
         const base = own(branches, request.target) ? branches[request.target] : null;
-        const merged = head && base && this.repository().isAncestor(head, base);
+        const previousBase = request.base || request.lastBase;
+        // 仅当来源保持不变且目标从未包含来源推进为包含来源时判为外部合入；避免来源回退及二次同步被误判为已合并。
+        const merged = Boolean(
+          head &&
+          base &&
+          previousBase &&
+          own(commits, head) &&
+          own(commits, base) &&
+          own(commits, previousBase) &&
+          head === request.head &&
+          base !== request.base &&
+          !repository.isAncestor(head, previousBase) &&
+          repository.isAncestor(head, base)
+        );
         if (request.head !== head) {
           request.reviews.filter(review => review.decision === 'approve').forEach(review => { review.dismissed = true; });
           this.event(request, null, '来源分支更新：' + (request.head || '已删除') + ' → ' + (head || '已删除') + '；旧批准失效，需要重新审核。');
@@ -133,6 +154,44 @@
       };
     }
 
+    /** 判断已关闭 PR 的可重开状态，区分外部合入与来源撤回，供重开校验与页面共用。 */
+    reopenState(request) {
+      const { branches, commits } = this.sim.state.remote;
+      const hasSource = own(branches, request.source);
+      const hasTarget = own(branches, request.target);
+      if (!hasSource && !hasTarget) {
+        return { canReopen: false, reason: 'missing-both', message: '来源与目标远程分支均已删除，无法重开。' };
+      }
+      if (!hasSource) {
+        return { canReopen: false, reason: 'missing-source', message: '来源远程分支 ' + request.source + ' 已删除，无法重开。' };
+      }
+      if (!hasTarget) {
+        return { canReopen: false, reason: 'missing-target', message: '目标远程分支 ' + request.target + ' 已删除，无法重开。' };
+      }
+      const head = branches[request.source], base = branches[request.target];
+      const repository = this.repository();
+      if (repository.isAncestor(head, base)) {
+        const previousBase = request.base || request.lastBase;
+        const mergedExternally = Boolean(
+          request.head &&
+          previousBase &&
+          own(commits, request.head) &&
+          own(commits, previousBase) &&
+          own(commits, base) &&
+          !repository.isAncestor(request.head, previousBase) &&
+          repository.isAncestor(request.head, base)
+        );
+        return mergedExternally
+          ? { canReopen: false, reason: 'merged-externally', message: '来源提交已合入目标，不能重新打开此 PR；请在新分支继续修改。' }
+          : { canReopen: false, reason: 'no-commits', message: '来源当前没有尚未合入目标的提交，无法重新打开；请推送新提交或使用新分支。' };
+      }
+      const duplicate = this.data.requests.find(item => item.id !== request.id && item.status === 'open' && item.source === request.source && item.target === request.target);
+      if (duplicate) {
+        return { canReopen: false, reason: 'duplicate', duplicateId: duplicate.id, message: '已有相同来源和目标的开放 PR #' + duplicate.id + '。' };
+      }
+      return { canReopen: true, reason: 'ok', message: '远程来源分支与提交仍保留。' };
+    }
+
     /** 阻止作者自批；旧批准不计数，要求修改持续有效，须由同一审核人重新批准解除。 */
     eligibility(request, actor, strategy = 'merge', inspected = null) {
       const view = inspected || this.inspect(request), reasons = [...view.reasons];
@@ -145,8 +204,11 @@
       }
       const latest = new Map();
       request.reviews.filter(review => review.decision !== 'comment').forEach(review => latest.set(review.actor, review));
-      const approvals = [...latest.values()].filter(review => !review.dismissed && review.decision === 'approve' && review.actor !== request.author &&
-        review.head === request.head && review.mergeBase === view.mergeBase);
+      // 缺失分支或基线时两处 null 不得互相等价为有效批准。
+      const approvals = request.head && view.mergeBase
+        ? [...latest.values()].filter(review => !review.dismissed && review.decision === 'approve' && review.actor !== request.author &&
+            review.head === request.head && review.mergeBase === view.mergeBase)
+        : [];
       if (!approvals.length) reasons.push('需要至少一位其他身份批准最新改动。');
       if ([...latest.values()].some(review => review.decision === 'changes')) reasons.push('仍有审核人要求修改，请该审核人重新审核。');
       if (request.comments.some(comment => comment.thread && !comment.resolved)) reasons.push('还有未解决的审核讨论。');
@@ -184,8 +246,13 @@
       }
       if (action === 'create') return this.create(actor, payload);
       const request = this.request(payload.id);
-      if (payload.version && (payload.version.head !== request.head || payload.version.base !== request.base)) {
-        throw new Error('PR 版本已变化，请刷新并检查最新改动后重试。');
+      if (payload.version) {
+        if (payload.version.head !== request.head || payload.version.base !== request.base) {
+          throw new Error('PR 版本已变化，请刷新并检查最新改动后重试。');
+        }
+        if (payload.version.mergeBase !== undefined && payload.version.mergeBase !== this.inspect(request).mergeBase) {
+          throw new Error('PR 版本已变化，请刷新并检查最新改动后重试。');
+        }
       }
       if (action === 'delete-source') {
         if (actor !== request.author && actor !== 'integrator') throw new Error('只有作者或合并负责人可以清理来源分支。');
@@ -202,10 +269,8 @@
       if (action === 'reopen') {
         if (actor !== request.author && actor !== 'integrator') throw new Error('只有作者或合并负责人可以重开。');
         if (request.status !== 'closed') throw new Error('只有未合并且已关闭的 PR 可以重开。');
-        const branches = this.sim.state.remote.branches;
-        if (!own(branches, request.source) || !own(branches, request.target)) throw new Error('来源或目标远程分支已删除，无法重开。');
-        if (this.repository().isAncestor(branches[request.source], branches[request.target])) throw new Error('来源提交已合入目标，不能重新打开此 PR；请在新分支继续修改。');
-        if (this.data.requests.some(item => item.id !== request.id && item.status === 'open' && item.source === request.source && item.target === request.target)) throw new Error('已有相同来源和目标的开放 PR。');
+        const state = this.reopenState(request);
+        if (!state.canReopen) throw new Error(state.message);
         request.status = 'open';
         this.event(request, actor, '重新打开 PR。');
         this.sync();
@@ -216,7 +281,7 @@
       if (['checks', 'check-result'].includes(action) && actor !== 'integrator') {
         throw new Error('只有合并负责人可以运行模拟检查和记录结果。');
       }
-      if (action === 'edit' || action === 'draft' || action === 'close' || action === 'reviewers') {
+      if (action === 'edit' || action === 'draft' || action === 'close' || action === 'reviewers' || action === 'assignee') {
         if (actor !== request.author && actor !== 'integrator') throw new Error('只有作者或合并负责人可以修改 PR 状态。');
         if (action === 'edit') {
           request.title = text(payload.title, '标题', 160); request.body = text(payload.body ?? '', '说明', 4000, false);
@@ -224,6 +289,9 @@
         } else if (action === 'reviewers') {
           request.reviewers = normalizeReviewers(payload.reviewers, request.author);
           this.event(request, actor, '更新审核人：' + (request.reviewers.length ? request.reviewers.map(item => ACTORS[item].button).join('、') : '未指定') + '。');
+        } else if (action === 'assignee') {
+          request.assignee = normalizeAssignee(payload.assignee, null);
+          this.event(request, actor, '更新经办人：' + (request.assignee ? ACTORS[request.assignee].button : '未指派') + '。');
         } else if (action === 'draft') {
           request.draft = Boolean(payload.draft); this.event(request, actor, request.draft ? '转为草稿。' : '标记为准备好审核。');
         } else {
@@ -236,7 +304,14 @@
         if (!['approve', 'changes', 'comment'].includes(payload.decision)) throw new Error('请选择有效审核结论。');
         if (payload.decision !== 'comment' && actor === request.author) throw new Error('作者不能批准自己的 PR 或要求自己修改，请切换其他身份。');
         if (payload.decision !== 'comment' && request.draft) throw new Error('请先将草稿标记为准备好审核。');
-        request.reviews.push({ actor, decision: payload.decision, body, head: request.head, mergeBase: this.inspect(request).mergeBase });
+        const view = this.inspect(request);
+        if (payload.decision !== 'comment' && (!request.head || !request.base || !view.mergeBase)) {
+          throw new Error('来源或目标远程分支不可用，无法提交正式审核结论；请先恢复分支后再审核。');
+        }
+        if (payload.decision === 'approve' && !view.commits.length) {
+          throw new Error('来源当前没有尚未合入目标的提交，暂不能批准。');
+        }
+        request.reviews.push({ actor, decision: payload.decision, body, head: request.head, mergeBase: view.mergeBase });
         this.event(request, actor, ({ approve: '批准改动', changes: '要求修改', comment: '提交审核评论' })[payload.decision] + (body ? '：' + body : ''));
         return '已提交 PR #' + request.id + ' 的审核。';
       }
@@ -279,10 +354,11 @@
       if (this.repository().isAncestor(branches[source], branches[target])) throw new Error('来源没有尚未合入目标的提交。');
       this.repository().mergeBase(branches[source], branches[target]);
       if (this.data.requests.some(request => request.status === 'open' && request.source === source && request.target === target)) throw new Error('相同来源与目标已有开放 PR，请更新原 PR。');
+      const assignee = normalizeAssignee(payload.assignee, actor);
       const reviewers = normalizeReviewers(payload.reviewers, actor);
       const deleteSource = Boolean(payload.deleteSource) && !['main', 'dev'].includes(source);
       const squash = Boolean(payload.squash);
-      const request = { id: this.data.nextId++, title, body, source, target, author: actor, reviewers, deleteSource, squash,
+      const request = { id: this.data.nextId++, title, body, source, target, author: actor, assignee, reviewers, deleteSource, squash,
         draft: Boolean(payload.draft), status: 'open', head: branches[source], base: branches[target], lastBase: branches[target],
         reviews: [], comments: [], checks: null, timeline: [], merged: null };
       this.data.requests.push(request);
