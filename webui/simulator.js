@@ -38,6 +38,34 @@
     });
   }
 
+  /** 中英文共用同一次操作判断，避免两段给出不同的冲突处理命令。 */
+  function statusHint(type, conflicted, empty) {
+    if (type === 'stash') return [
+      'Resolve conflicts and run git add <file> for each file. Once all conflicts are resolved, you can commit as usual.\nTo discard the applied changes, run git reset --hard HEAD. This resets the index and tracked files to HEAD, discarding their uncommitted changes. The stash entry is kept.',
+      STASH_CONFLICT_HINT
+    ];
+    if (type === 'squash') return [
+      'Resolve conflicts, run git add <file> for each file, then run git commit -m "message" to create the squash commit.\nTo abandon the squash merge, run git reset --hard HEAD. This resets the index and tracked files to HEAD, discarding their uncommitted changes.',
+      SQUASH_CONFLICT_HINT
+    ];
+    if (!conflicted && empty && type === 'cherry-pick') return [
+      'The current cherry-pick is empty. Run git cherry-pick --skip to discard this resolution and skip the commit, or git cherry-pick --abort to cancel the operation.',
+      '当前摘取改动为空，使用 git cherry-pick --skip 丢弃当前解决结果并跳过，或 git cherry-pick --abort 中止。'
+    ];
+    if (!conflicted && empty && type === 'revert') return [
+      'The current revert is empty. Run git revert --abort to cancel the operation.',
+      '当前反向改动为空，使用 git revert --abort 中止。'
+    ];
+    return [
+      (conflicted ? 'Resolve and stage the conflicts' : 'Review and stage the resolution') + `, then run git ${type} --continue. To cancel, run git ${type} --abort.`,
+      (conflicted ? '解决冲突并暂存后，' : '检查并暂存解决结果后，') + `使用 git ${type} --continue 继续，或 git ${type} --abort 中止。`
+    ];
+  }
+
+  function workspaceLabel(actor, branch, id) {
+    return ACTORS[actor].button + ' · 本地 ' + (branch || '分离 HEAD ' + id);
+  }
+
   /** 普通文件快照不能同时包含文件及其子路径，避免恢复操作留下无法编辑的目录冲突。 */
   function checkTreePaths(tree) {
     const paths = Object.keys(tree);
@@ -183,6 +211,7 @@
     /** 复用同一引擎的提交、推送和整合语义，不借用“我的本地”的对象或引用。 */
     commandRepository(sim) {
       const repository = Object.create(Simulator.prototype);
+      repository.actor = this.actor;
       const commits = clone(this.commits), objects = { ...sim.state.remote.commits, ...commits };
       // 构造器只接收起点；补齐该起点的父链，不能悄悄导入远程后来的新提交。
       const visit = id => { if (!objects[id]) throw new Error(this.owner + '提交历史不完整，请重新载入远程。'); commits[id] = clone(objects[id]); objects[id].parents.forEach(parent => { if (!own(commits, parent)) visit(parent); }); };
@@ -226,9 +255,10 @@
           sim.state.nextId = repository.state.nextId;
         }
         if (command.name === 'push') sim.state.remote = clone(repository.state.remote);
-        const label = ACTORS[this.actor].button;
+        // 完整 status 在两种语言的分支信息中分别标注身份，避免把中文前缀放在英文之前。
+        const fullStatus = command.name === 'status' && !command.short;
         return { ...result, actor: this.actor, branch: command.name === 'push' ? command.branch || this.upstreams[this.branch] || this.branch : this.branch, commitId: command.name === 'commit' ? this.baseId : undefined,
-          output: label + ' · 本地 ' + (this.branch || '分离 HEAD ' + this.baseId) + '\n' + result.output,
+          output: fullStatus ? result.output : workspaceLabel(this.actor, this.branch, this.baseId) + '\n' + result.output,
           explanation: command.name === 'commit' ? this.owner + '已提交到自己的本地仓库，执行 git push 后才会更新共享远程；其他身份需 fetch / pull 获取。' : '此命令操作' + this.owner + '仓库。' + result.explanation,
           graphBefore: result.before, graphAfter: result.after, before, after: sim.snapshot() };
       } catch (error) {
@@ -433,66 +463,82 @@
           explanation: 'status -s / --short 用两列简写展示变更：第 1 列是暂存区相对 HEAD（A/M/D），第 2 列是工作区相对暂存区（M/D），?? 表示未跟踪，UU/AA/DU/UD 表示未解决冲突。'
         };
       }
-      const name = this.state.head.branch || ('分离 HEAD：' + this.headId());
-      const header = ['当前分支：' + name], blocks = [];
-      const upstream = this.state.head.branch ? this.state.upstreams[this.state.head.branch] : null;
+      // 每一行按 [英文, 中文] 成对保存，最后按语言输出整份状态。路径、引用和数量只计算一次。
+      const branch = this.state.head.branch, id = this.headId();
+      const header = [], blocks = [header];
+      if (this.actor) header.push([
+        this.actor === 'remote' ? "Collaborator's local repository" : "Integrator's local repository",
+        workspaceLabel(this.actor, branch, id)
+      ]);
+      header.push(branch ? ['On branch ' + branch, '当前分支：' + branch] : ['HEAD detached at ' + id, '当前分支：分离 HEAD：' + id]);
+      const upstream = branch ? this.state.upstreams[branch] : null;
       if (upstream && own(this.state.tracking, upstream)) {
-        const local = this.ancestors(this.headId()), remote = this.ancestors(this.state.tracking[upstream]);
-        header.push('相对 origin/' + upstream + '：领先 ' + [...local].filter(x => !remote.has(x)).length + '，落后 ' + [...remote].filter(x => !local.has(x)).length + '（基于最近同步的引用）');
-        header.push('领先/落后仅比较提交历史，不包含尚未提交的文件改动。');
+        const local = this.ancestors(id), remote = this.ancestors(this.state.tracking[upstream]);
+        const ahead = [...local].filter(x => !remote.has(x)).length, behind = [...remote].filter(x => !local.has(x)).length;
+        header.push([
+          `Compared with origin/${upstream}: ahead ${ahead}, behind ${behind} (last synced reference)`,
+          `相对 origin/${upstream}：领先 ${ahead}，落后 ${behind}（基于最近同步的引用）`
+        ]);
+        header.push(['These counts include only commits and exclude uncommitted changes.', '领先/落后仅比较提交历史，不包含尚未提交的文件改动。']);
       }
-      blocks.push(header.join('\n'));
       const head = this.headTree(), { index, work, pending } = this.state;
       const staged = [], unstaged = [], untracked = [], conflicts = [];
+      const row = (path, en, zh) => [`  ${en}: ${path}`, `  ${zh}：${path}`];
       for (const file of this.fileStatus()) {
         const { path } = file;
         if (file.conflict) {
           // 冲突类型来自合并时的三个版本，不能因用户编辑或删除工作区文件而改变。
           const conflict = pending.conflicts[path];
-          const label = conflict.base === null ? '双方新增' : conflict.ours === null ? '本地删除、对方修改' : conflict.theirs === null ? '本地修改、对方删除' : '双方修改';
-          conflicts.push('  ' + label + '：' + path);
+          conflicts.push(conflict.base === null ? row(path, 'both added', '双方新增')
+            : conflict.ours === null ? row(path, 'deleted by us', '本地删除、对方修改')
+            : conflict.theirs === null ? row(path, 'deleted by them', '本地修改、对方删除')
+            : row(path, 'both modified', '双方修改'));
           continue;
         }
         if (file.staged) {
-          const label = !own(head, path) ? '新增' : !own(index, path) ? '删除' : '修改';
-          staged.push('  ' + label + '：' + path);
+          staged.push(!own(head, path) ? row(path, 'new file', '新增') : !own(index, path) ? row(path, 'deleted', '删除') : row(path, 'modified', '修改'));
         }
-        if (file.untracked) untracked.push('  ' + path);
-        else if (file.unstaged) {
-          unstaged.push('  ' + (own(work, path) ? '修改' : '删除') + '：' + path);
-        }
+        if (file.untracked) untracked.push(['  ' + path, '  ' + path]);
+        else if (file.unstaged) unstaged.push(own(work, path) ? row(path, 'modified', '修改') : row(path, 'deleted', '删除'));
       }
       if (pending) {
         // 工作区还有编辑时先提示暂存，避免把尚未暂存的解决结果误判为空操作。
         const emptyResult = same(head, index) && same(index, work);
-        let hint;
-        if (pending.type === 'stash') hint = STASH_CONFLICT_HINT;
-        else if (pending.type === 'squash') hint = SQUASH_CONFLICT_HINT;
-        else if (!conflicts.length && emptyResult && pending.type === 'cherry-pick') hint = '当前摘取改动为空，使用 git cherry-pick --skip 丢弃当前解决结果并跳过，或 git cherry-pick --abort 中止。';
-        else if (!conflicts.length && emptyResult && pending.type === 'revert') hint = '当前反向改动为空，使用 git revert --abort 中止。';
-        else hint = (conflicts.length ? '解决冲突并暂存后，' : '检查并暂存解决结果后，') + '使用 git ' + pending.type + ' --continue 继续，或 git ' + pending.type + ' --abort 中止。';
-        blocks.push('进行中：' + pending.type + '\n' + hint);
+        blocks.push([['In progress: ' + pending.type, '进行中：' + pending.type], statusHint(pending.type, conflicts.length > 0, emptyResult)]);
       }
       if (staged.length) blocks.push([
-        '待提交的更改（已暂存，尚未 commit）：',
-        ...(pending ? [] : ['  使用 git restore --staged <文件> 取消暂存，保留工作区内容。', '  使用 git commit -m "说明" 提交暂存内容。']),
+        ['Changes to be committed:', '待提交的更改（已暂存，尚未 commit）：'],
+        ...(pending ? [] : [
+          ['  Use git restore --staged <file> to unstage without changing the working tree.', '  使用 git restore --staged <文件> 取消暂存，保留工作区内容。'],
+          ['  Use git commit -m "message" to commit the staged changes.', '  使用 git commit -m "说明" 提交暂存内容。']
+        ]),
         ...staged
-      ].join('\n'));
+      ]);
       if (unstaged.length) blocks.push([
-        '尚未暂存的更改（工作区相对暂存区）：',
-        '  使用 git add <文件> 更新暂存区。',
-        ...(pending ? [] : ['  使用 git restore <文件> 丢弃未暂存修改，恢复为暂存区内容。']),
+        ['Changes not staged for commit:', '尚未暂存的更改（工作区相对暂存区）：'],
+        ['  Use git add <file> to update the index.', '  使用 git add <文件> 更新暂存区。'],
+        ...(pending ? [] : [['  Use git restore <file> to discard unstaged changes and restore the file from the index.', '  使用 git restore <文件> 丢弃未暂存修改，恢复为暂存区内容。']]),
         ...unstaged
-      ].join('\n'));
-      if (untracked.length) blocks.push(['未跟踪的文件（尚未 add）：', '  使用 git add <文件> 将文件纳入暂存区。', ...untracked].join('\n'));
+      ]);
+      if (untracked.length) blocks.push([
+        ['Untracked files:', '未跟踪的文件（尚未 add）：'],
+        ['  Use git add <file> to stage the file.', '  使用 git add <文件> 将文件纳入暂存区。'],
+        ...untracked
+      ]);
       if (conflicts.length) blocks.push([
-        '未合并的路径（冲突待解决）：',
-        '  编辑文件，检查并移除冲突标记，再用 git add <文件> 标记解决；删除文件也需 add。',
-        ...(pending.type === 'rebase' ? ['  此处“本地”指当前 HEAD（新基点一侧），“对方”指正在重放的提交。'] : []),
+        ['Unmerged paths:', '未合并的路径（冲突待解决）：'],
+        ['  Resolve conflicts, remove conflict markers, then run git add <file> to mark each resolution, including deletions.', '  编辑文件，检查并移除冲突标记，再用 git add <文件> 标记解决；删除文件也需 add。'],
+        ...(pending.type === 'rebase' ? [['  “Us” means the current HEAD (the new base). “Them” means the commit being replayed.', '  此处“本地”指当前 HEAD（新基点一侧），“对方”指正在重放的提交。']] : []),
         ...conflicts
-      ].join('\n'));
-      if (!pending && !staged.length && !unstaged.length && !untracked.length) blocks.push('工作区干净，没有待提交的更改。');
-      return { output: blocks.join('\n\n'), explanation: 'status 只查看状态。已暂存比较暂存区与 HEAD，未暂存比较工作区与暂存区；同一文件可以同时出现在两部分。' };
+      ]);
+      if (!pending && !staged.length && !unstaged.length && !untracked.length) blocks.push([
+        ['nothing to commit, working tree clean', '工作区干净，没有待提交的更改。']
+      ]);
+      const render = language => blocks.map(block => block.map(line => line[language]).join('\n')).join('\n\n');
+      return {
+        output: render(0) + '\n\n── 中文 ──\n\n' + render(1),
+        explanation: 'status 只查看状态，英文在上，中文在下。已暂存比较暂存区与 HEAD，未暂存比较工作区与暂存区。同一文件可以同时出现在两部分。'
+      };
     }
 
     log(c) {

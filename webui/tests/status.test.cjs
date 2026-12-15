@@ -27,6 +27,49 @@ const unstagedTitle = '尚未暂存的更改（工作区相对暂存区）：';
 const untrackedTitle = '未跟踪的文件（尚未 add）：';
 const conflictTitle = '未合并的路径（冲突待解决）：';
 
+test('status 先完整显示英文，再显示同一份中文状态，简写仍只列一次路径', () => {
+  const sim = new Simulator();
+  const clean = status(sim);
+  assert.match(clean, /^On branch main\n.*origin\/main.*ahead 0, behind 0/);
+  assert.match(clean, /nothing to commit, working tree clean\n\n── 中文 ──\n\n当前分支：main/);
+  assert.match(clean, /工作区干净，没有待提交的更改。$/);
+  sim.editFile('修改：new file.txt', '新增\n');
+  sim.editFile('hello.txt', '暂存\n');
+  sim.deleteFile('README.md');
+  run(sim, 'git add .');
+  sim.editFile('hello.txt', '再编辑\n');
+  sim.editFile('draft.txt', '');
+  const parts = status(sim).split('\n\n── 中文 ──\n\n');
+  assert.equal(parts.length, 2);
+  const [en, zh] = parts;
+  const staged = section(en, 'Changes to be committed:');
+  assert.match(staged, /^  new file: 修改：new file\.txt$/m);
+  assert.match(staged, /^  deleted: README\.md$/m);
+  assert.match(staged, /^  modified: hello\.txt$/m);
+  assert.match(section(en, 'Changes not staged for commit:'), /^  modified: hello\.txt$/m);
+  assert.match(section(en, 'Untracked files:'), /^  draft\.txt$/m);
+  assert.match(section(zh, stagedTitle), /^  新增：修改：new file\.txt$/m);
+  assert.match(section(zh, unstagedTitle), /^  修改：hello\.txt$/m);
+  assert.match(section(zh, untrackedTitle), /^  draft\.txt$/m);
+  assert.doesNotMatch(en, /当前分支|使用 git|工作区干净|working tree clean/);
+  assert.doesNotMatch(zh, /On branch|Changes to be committed|Untracked files/);
+  for (const option of ['-s', '--short']) {
+    assert.equal(run(sim, 'git status ' + option).output, 'D  README.md\n?? draft.txt\nMM hello.txt\nA  修改：new file.txt');
+  }
+});
+
+test('status 的两段使用相同的跟踪引用，未设置上游时均不显示同步数量', () => {
+  const sim = new Simulator();
+  run(sim, 'git reset --hard HEAD~1');
+  sim.editFile('hello.txt', '分叉\n');
+  run(sim, 'git add .'); run(sim, 'git commit -m "分叉"');
+  assert.match(status(sim), /origin\/main.*ahead 1, behind 1[\s\S]*相对 origin\/main：领先 1，落后 1/);
+  run(sim, 'git switch -c topic');
+  const output = status(sim);
+  assert.match(output, /^On branch topic[\s\S]*当前分支：topic/);
+  assert.doesNotMatch(output, /origin\/|ahead|behind|领先|落后/);
+});
+
 test('status 显示新增、修改和删除的暂存类型，并说明取消暂存不会丢弃工作区内容', () => {
   const sim = new Simulator();
   sim.editFile('新 file.txt', '');
@@ -138,6 +181,8 @@ test('三个身份在分离 HEAD 时不会误读名为 null 的分支上游或�
     execute('git switch --detach HEAD~1');
     const before = sim.snapshot(), ownBefore = structuredClone(repository);
     const output = execute('git status').output;
+    assert.match(output, /HEAD detached at C\d+[\s\S]*分离 HEAD/);
+    assert.doesNotMatch(output, /origin\/null|ahead|behind/);
     assert.match(output, /分离 HEAD/);
     assert.doesNotMatch(output, /相对 origin\/null|领先|落后/);
     const context = actor === 'local' ? { state: sim.state, files: sim.fileStatus(), scene: sim.scene } : repository.commandContext(sim);
@@ -169,7 +214,10 @@ test('status 按原始冲突种类展示路径，删除工作区文件不会让�
 
     const path = kind === '新增' ? 'new.txt' : 'hello.txt';
     const label = { 修改: '双方修改', 本地删除: '本地删除、对方修改', 对方删除: '本地修改、对方删除', 新增: '双方新增' }[kind];
+    const english = { 修改: 'both modified', 本地删除: 'deleted by us', 对方删除: 'deleted by them', 新增: 'both added' }[kind];
     let output = status(sim);
+    assert.ok(section(output, 'Unmerged paths:').includes('  ' + english + ': ' + path));
+    assert.match(output, /Resolve and stage.*git merge --continue.*git merge --abort/);
     const file = sim.fileStatus().find(file => file.path === path);
     assert.equal(file.conflict, true);
     assert.equal(file.staged, false);
@@ -214,9 +262,13 @@ test('status 在 rebase 和 cherry-pick 冲突解决后提示继续，不推荐�
     run(sim, 'git switch main');
     assert.equal(run(sim, 'git ' + operation + ' other').conflict, true);
     const conflicted = status(sim);
+    assert.match(conflicted, /Unmerged paths:[\s\S]*both modified: hello\.txt/);
     assert.match(section(conflicted, conflictTitle), /双方修改：hello\.txt/);
     assert.doesNotMatch(conflicted, /git restore/);
-    if (operation === 'rebase') assert.match(conflicted, /“本地”指当前 HEAD（新基点一侧）/);
+    if (operation === 'rebase') {
+      assert.match(conflicted, /current HEAD.*commit being replayed/);
+      assert.match(conflicted, /“本地”指当前 HEAD（新基点一侧）/);
+    }
     sim.editFile('hello.txt', '整合后的内容\n');
     run(sim, 'git add hello.txt');
     const resolved = status(sim);
@@ -232,6 +284,7 @@ test('status 对空 cherry-pick 和空 revert 给出可执行的处理方式，�
   const pick = new Simulator();
   assert.equal(run(pick, 'git cherry-pick HEAD').paused, true);
   let output = status(pick);
+  assert.match(output, /cherry-pick is empty.*git cherry-pick --skip.*git cherry-pick --abort/);
   assert.match(output, /git cherry-pick --skip/);
   assert.match(output, /git cherry-pick --abort/);
   assert.doesNotMatch(output, /--continue|工作区干净/);
@@ -252,6 +305,7 @@ test('status 对空 cherry-pick 和空 revert 给出可执行的处理方式，�
   revert.editFile('hello.txt', revert.headTree()['hello.txt']);
   run(revert, 'git add hello.txt');
   output = status(revert);
+  assert.match(output, /revert is empty.*git revert --abort/);
   assert.match(output, /git revert --abort/);
   assert.doesNotMatch(output, /--continue|工作区干净/);
   revert.editFile('hello.txt', '待暂存的反向结果\n');
@@ -270,6 +324,7 @@ test('status 对 stash 冲突提示 add 与 hard reset 的影响，全部解决�
   run(sim, 'git add .'); run(sim, 'git commit -m "新提交"');
   assert.equal(run(sim, 'git stash pop').conflict, true);
   const conflicted = status(sim);
+  assert.match(conflicted, /git reset --hard HEAD.*uncommitted changes.*stash entry/);
   assert.match(conflicted, /进行中：stash/);
   assert.match(section(conflicted, conflictTitle), /git add <文件>.*标记解决/);
   assert.match(conflicted, /git reset --hard HEAD/);
@@ -283,6 +338,15 @@ test('status 对 stash 冲突提示 add 与 hard reset 的影响，全部解决�
   assert.doesNotMatch(resolved, /进行中：stash/);
   assert.match(section(resolved, stagedTitle), /git restore --staged <文件>/);
   assert.equal(sim.state.stashes.length, 1);
+});
+
+test('压缩合并冲突的中英文都提示暂存、提交和重置，不推荐普通合并的继续命令', () => {
+  const sim = new Simulator('conflict');
+  assert.equal(run(sim, 'git merge --squash bugFix').conflict, true);
+  const output = status(sim);
+  assert.match(output, /git add <file>.*git commit -m "message"[\s\S]*git reset --hard HEAD/);
+  assert.match(output, /进行中：squash[\s\S]*git commit -m "说明"[\s\S]*git reset --hard HEAD/);
+  assert.doesNotMatch(output, /--continue|--abort|git restore/);
 });
 
 test('三个身份按 stash 冲突提示放弃恢复时重置其他已跟踪改动，并保留原记录', () => {

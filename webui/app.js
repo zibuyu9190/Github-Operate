@@ -357,9 +357,16 @@
       const shortcut = prView.renderPushShortcut(pushedBranch);
       if (shortcut) entry.append(shortcut);
     }
-    $('terminal').append(entry);
-    while ($('terminal').children.length > 80) $('terminal').firstElementChild.remove();
-    $('terminal').scrollTop = $('terminal').scrollHeight;
+    const terminal = $('terminal');
+    terminal.append(entry);
+    while (terminal.children.length > 80) terminal.firstElementChild.remove();
+    if (result?.ok && result.command?.name === 'status' && !result.command.short) {
+      // 长状态从英文开头读起。只滚动终端内部，避免在手机上把整个页面带离输入框。
+      const top = entry.getBoundingClientRect().top - terminal.getBoundingClientRect().top;
+      terminal.scrollTop += top - parseFloat(getComputedStyle(terminal).paddingTop);
+    } else {
+      terminal.scrollTop = terminal.scrollHeight;
+    }
   }
 
   function message(text = '', error = false) {

@@ -72,7 +72,7 @@ test('默认 main 与 dev 在三个身份中均为可直接切换的本地分支
   await page.locator('.visual-panel').screenshot({ path: path.join(scratch, 'preset-dev-mobile.png') });
 });
 
-test('三个身份的 status 在终端与复制历史中保留状态分区和恢复提示', async t => {
+test('三个身份的 status 从英文开头显示，终端与复制历史保留完整双语分区和恢复提示', async t => {
   const page = await open(t, { width: 390, height: 844 });
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', {
@@ -88,6 +88,17 @@ test('三个身份的 status 在终端与复制历史中保留状态分区和恢
     await editor.fill(actor + ' 后续编辑\n');
     await command(page, 'git status');
     const output = await page.locator('#terminal .terminal-output').last().textContent();
+    const [en, zh] = output.split('\n\n── 中文 ──\n\n');
+    assert.match(en, /^([^\n]*local repository\n)?On branch main\n.*origin\/main.*ahead 0, behind 0/);
+    assert.match(en, /Changes to be committed:[\s\S]*git restore --staged <file>[\s\S]*  modified: hello\.txt/);
+    assert.match(en, /Changes not staged for commit:[\s\S]*git restore <file>[\s\S]*  modified: hello\.txt/);
+    assert.match(zh, /当前分支：main[\s\S]*待提交的更改[\s\S]*尚未暂存的更改/);
+    const visible = await page.locator('#terminal').evaluate(terminal => {
+      const panel = terminal.getBoundingClientRect();
+      const start = terminal.lastElementChild.querySelector('.terminal-output').getBoundingClientRect().top;
+      return start >= panel.top && start < panel.bottom && terminal.scrollWidth <= terminal.clientWidth + 1;
+    });
+    assert.ok(visible, actor + ' 应从英文开头阅读双语 status，且无需横向滚动');
     assert.match(output, /领先 0，落后 0/);
     assert.match(output, /领先\/落后仅比较提交历史/);
     assert.match(output, /待提交的更改（已暂存，尚未 commit）：[\s\S]*  修改：hello\.txt/);
@@ -101,6 +112,7 @@ test('三个身份的 status 在终端与复制历史中保留状态分区和恢
     await page.waitForFunction(() => Boolean(window.copiedStatusHistory));
     const copied = await page.evaluate(() => window.copiedStatusHistory);
     assert.ok(copied.includes(output));
+    assert.equal(copied.match(/\$ git status\n/g).length, 1);
     assert.match(copied, /命令数量：2/);
   }
 });
