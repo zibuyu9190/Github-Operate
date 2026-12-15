@@ -87,6 +87,42 @@
     return routePath(commands);
   }
 
+  /** 从后向前找每条支线最早参与的合并，让先汇合的兄弟分支相邻，未合并的分支留在外侧。 */
+  function orderBranches(rows, entries) {
+    const firstMerge = new Map(), siblings = new Map();
+    for (const row of [...rows].reverse()) {
+      for (const commit of row) {
+        const next = commit.parents.length > 1 ? commit.order : firstMerge.get(commit.id);
+        if (next !== undefined) {
+          for (const parent of commit.parents) firstMerge.set(parent, Math.min(next, firstMerge.get(parent) ?? Infinity));
+        }
+        if (commit.parents.length !== 1) continue;
+        const parent = commit.parents[0];
+        if (!siblings.has(parent)) siblings.set(parent, []);
+        siblings.get(parent).push(commit);
+      }
+    }
+    for (const [parent, group] of siblings) {
+      // 两条支线天然相邻。嵌套或多次强制合并已有独立的通道约束，保留这些偏移。
+      if (group.length < 3 || !group.some(c => firstMerge.has(c.id))) continue;
+      const sides = group.filter(c => entries.has(c.id)), side = sides[0];
+      if (sides.length > 1 || (side && entries.get(side.id).get(parent) !== 1)) continue;
+      const rank = c => c === side ? -1 : firstMerge.get(c.id) ?? Infinity;
+      group.sort((a, b) => rank(a) - rank(b) || a.order - b.order);
+      // 从中心向两侧展开，同一对合并父线保持相邻。强制合并时在主线两侧各留半格供直连。
+      let top = side ? .5 : 0, bottom = top, above = true;
+      group.forEach((commit, i) => {
+        let offset = top;
+        if (i > 0) {
+          const sameMerge = firstMerge.has(commit.id) && rank(commit) === rank(group[i - 1]);
+          if (!sameMerge) above = -top <= bottom;
+          offset = above ? --top : ++bottom;
+        }
+        entries.set(commit.id, new Map([[parent, offset]]));
+      });
+    }
+  }
+
   /** 图中同时区分本地已知对象与虚拟远程对象；箭头由子提交指向父提交。 */
   class CommitGraph {
     constructor(svg, onSelect) {
@@ -110,7 +146,7 @@
 
     /** 连续提交继承父通道；强制合并的侧线提前展开，排列只取决于提交拓扑。 */
     columns(rows) {
-      const columns = new Map(), entries = new Map(), forced = new Set();
+      const columns = new Map(), entries = new Map(), forced = new Set(), forks = new Map();
       const objects = new Map(rows.flat().map(commit => [commit.id, commit]));
       const ancestors = id => {
         const found = new Set(), pending = [id];
@@ -124,18 +160,34 @@
       // 按祖先集合给侧线独占的历史预留通道；嵌套合并累加，连续合并可复用通道。
       for (const commit of objects.values()) {
         if (commit.parents.length < 2) continue;
-        const base = ancestors(commit.parents[0]);
+        const baseId = commit.parents[0], base = ancestors(baseId);
         for (const parent of commit.parents.slice(1)) {
           const side = ancestors(parent);
-          if (!side.has(commit.parents[0])) continue;
-          forced.add(commit.id);
+          if (!side.has(baseId)) continue;
+          if (!forks.has(baseId)) forks.set(baseId, { merges: [], starts: new Map() });
+          const { merges, starts } = forks.get(baseId);
+          merges.push(commit.id);
           const lane = new Set([...side].filter(id => !base.has(id)));
           for (const id of lane) for (const from of objects.get(id).parents) if (!lane.has(from)) {
-            if (!entries.has(id)) entries.set(id, new Map());
-            const offsets = entries.get(id); offsets.set(from, (offsets.get(from) || 0) + 1);
+            if (!starts.has(id)) starts.set(id, new Set());
+            starts.get(id).add(from);
           }
         }
       }
+      // 重置后可能从同一基点再次合并。独立侧线分居两侧，合并点随各自父线居中，
+      // 给跨层回连留出内侧空隙。单条侧线仍让合并点回到主线，嵌套分叉的偏移累加。
+      for (const { merges, starts } of forks.values()) {
+        const split = merges.length > 1 && starts.size > 1;
+        if (!split) for (const id of merges) forced.add(id);
+        const ids = [...starts.keys()].sort((a, b) => objects.get(a).order - objects.get(b).order);
+        ids.forEach((id, index) => {
+          const direction = split && index < Math.floor(ids.length / 2) ? -1 : 1;
+          if (!entries.has(id)) entries.set(id, new Map());
+          const offsets = entries.get(id);
+          for (const from of starts.get(id)) offsets.set(from, (offsets.get(from) || 0) + direction);
+        });
+      }
+      orderBranches(rows, entries);
       for (const row of rows) {
         const preferred = row.map(commit => {
           const parents = forced.has(commit.id) ? [commit.parents[0]] : commit.parents;
@@ -413,8 +465,13 @@
         const groups = new Map(), offsets = new Map();
         for (const edge of edges) { if (!groups.has(edge[key])) groups.set(edge[key], []); groups.get(edge[key]).push(edge); }
         for (const group of groups.values()) {
-          group.sort((a, b) => positions.get(a[opposite]).y - positions.get(b[opposite]).y || positions.get(a[opposite]).x - positions.get(b[opposite]).x);
           const selfPos = positions.get(group[0][key]);
+          // 跨层线在近端通常更平缓，按出入角排序，避免仅按远端高度分配端口造成近端交叉。
+          const slope = edge => {
+            const other = positions.get(edge[opposite]);
+            return (other.y - selfPos.y) / Math.abs(other.x - selfPos.x);
+          };
+          group.sort((a, b) => slope(a) - slope(b) || positions.get(a[opposite]).x - positions.get(b[opposite]).x);
           if (group.length === 1) {
             offsets.set(group[0], 0);
           } else if (group.length === 2) {
@@ -467,7 +524,7 @@
           });
         }
 
-        // 存在障碍或跨多层时，增加柔和圆角轨道候选以确保零穿框、零交叉。
+        // 存在障碍或跨多层时，增加圆角绕行候选，优先避开节点、标签和已有连线。
         const childIdx = depthIndex.get(depths.get(edge.commit));
         const parentIdx = depthIndex.get(depths.get(edge.parent));
         const prevX = childIdx > 0 ? layerX.get(layers[childIdx - 1][0]) + shiftX : end.x;

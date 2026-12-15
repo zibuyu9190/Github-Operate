@@ -590,8 +590,12 @@ async function noCrossingGraph(page) {
     };
   });
   assert.deepEqual(result.crossings, []);
-  assert.equal(result.lanes.length, 2);
   await completeGraph(page);
+  return result.lanes;
+}
+
+async function twoLaneGraph(page) {
+  assert.equal((await noCrossingGraph(page)).length, 2);
 }
 
 test('--no-ff 的提交图在桌面、手机横竖屏和放大图中均保留两条清楚的通道', async t => {
@@ -603,20 +607,44 @@ test('--no-ff 的提交图在桌面、手机横竖屏和放大图中均保留两
   }
   await command(page, 'git push'); await command(page, 'git switch main');
   await command(page, 'git merge --no-ff origin/dev');
-  await noCrossingGraph(page);
+  await twoLaneGraph(page);
   await command(page, 'git push');
   for (const viewport of [{ width: 1366, height: 768 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
     await page.setViewportSize(viewport);
-    await noCrossingGraph(page);
+    await twoLaneGraph(page);
     if (viewport.width === 1366) await page.locator('.visual-panel').screenshot({ path: path.join(scratch, 'no-ff-desktop.png') });
     await page.locator('#graph-expand').click();
-    await noCrossingGraph(page);
+    await twoLaneGraph(page);
     await page.getByRole('button', { name: '适应大图画布' }).click();
-    await noCrossingGraph(page);
+    await twoLaneGraph(page);
     if (viewport.width === 390) await page.locator('#graph-viewer').screenshot({ path: path.join(scratch, 'no-ff-mobile.png') });
     await page.getByRole('button', { name: '关闭放大图' }).click();
-    await noCrossingGraph(page);
+    await twoLaneGraph(page);
   }
+});
+
+test('从同一基点重新合并时，主图和手机放大图中的提交线、旧合并虚线与引用指针均不交叉', async t => {
+  const page = await open(t);
+  for (const name of ['test01', 'test02']) {
+    await command(page, 'git switch -c ' + name + ' main');
+    await page.locator('#new-file').click();
+    await page.locator('#new-path').fill(name + '.txt');
+    await page.locator('#new-file-form button[type="submit"]').click();
+    await page.locator('#file-editor').fill(name);
+    await command(page, 'git add .');
+    await command(page, 'git commit -m ' + name);
+    await command(page, 'git push -u origin ' + name);
+  }
+  for (const text of ['git switch dev', 'git merge --no-ff test01', 'git reset --hard main',
+    'git merge --no-ff test02', 'git merge test01', 'git push -u origin dev', 'git branch -d test02']) {
+    await command(page, text);
+  }
+  assert.equal(await page.locator('#graph .commit-edge').count(), 10);
+  assert.equal(await page.locator('#graph .commit-edge[stroke-dasharray]').count(), 2);
+  await noCrossingGraph(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#graph-expand').click();
+  await noCrossingGraph(page);
 });
 
 test('长历史在新增提交、重播、缩放、放大查看与窄屏下始终完整显示', async t => {

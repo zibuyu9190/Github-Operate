@@ -399,6 +399,43 @@ test('功能分支先同步集成线再使用 --no-ff 汇入：保留真实父�
   assertRoutesClear(view, sim.state);
 });
 
+for (const reverse of [false, true]) test('重置后从同一基点重新合并：旧合并、两条支线和远程指针互不交叉，反向创建=' + reverse, () => {
+  const sim = new Simulator(), view = renderer(false);
+  for (const name of reverse ? ['test02', 'test01'] : ['test01', 'test02']) {
+    run(sim, 'git switch -c ' + name + ' main');
+    commitFile(sim, name + '.txt', name);
+    run(sim, 'git push -u origin ' + name);
+  }
+  run(sim, 'git switch dev');
+  run(sim, 'git merge --no-ff test01');
+  const abandoned = sim.headId();
+  run(sim, 'git reset --hard main');
+  run(sim, 'git merge --no-ff test02');
+  run(sim, 'git merge test01');
+  run(sim, 'git push -u origin dev');
+  run(sim, 'git branch -d test02');
+  const layout = assertRoutesClear(view, sim.state);
+  assert.equal(layout.edges.filter(edge => edge.commit === abandoned).length, 2);
+  assert.deepEqual(view.graph.layout(sim.state).edges, layout.edges);
+  run(sim, 'git switch test01');
+  assert.deepEqual(assertRoutesClear(view, sim.state).positions, layout.positions);
+});
+
+for (const force of [false, true]) test('三条支线按不同于创建的顺序合并，后合入的分支不横穿前一对连线，首次强制合并=' + force, () => {
+  const sim = new Simulator(), view = renderer(true);
+  for (const name of ['one', 'two', 'three']) {
+    run(sim, 'git switch -c ' + name + ' main');
+    commitFile(sim, name + '.txt', name);
+    if (name === 'two') commitFile(sim, 'two.txt', '第二次提交');
+    run(sim, 'git push -u origin ' + name);
+  }
+  run(sim, 'git switch dev');
+  run(sim, force ? 'git merge --no-ff one' : 'git merge one');
+  run(sim, 'git merge three');
+  run(sim, 'git merge two');
+  assertRoutesClear(view, sim.state);
+});
+
 for (const branch of ['main', 'bugFix']) test('已有上下分叉的 ' + branch + ' 分支再强制合并功能线时不挤占另一分支', () => {
   const sim = new Simulator('branches'), view = renderer(true);
   run(sim, 'git switch ' + branch); run(sim, 'git switch -c feature');
