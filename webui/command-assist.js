@@ -69,7 +69,9 @@
     const partial = tokens(input.slice(active.start, caret));
     const prefix = partial?.[0]?.value || '';
     const before = words.filter(t => t.end <= active.start).map(t => t.value);
-    if (before[0] === 'git') before.shift();
+    // 只在识别补全上下文时忽略命令大小写，保留原始输入和参数。
+    if (before[0]?.toLowerCase() === 'git') before.shift();
+    if (before.length) before[0] = before[0].toLowerCase();
     return { active, prefix, before, words };
   }
 
@@ -79,6 +81,7 @@
     const at = contextAt(input, Math.max(0, Math.min(input.length, caret)));
     if (!at) return [];
     const { active, prefix, before } = at, state = context.state;
+    const foldedPrefix = prefix.toLowerCase();
     const owner = context.mode && context.mode !== 'local' ? ACTORS[context.mode]?.owner : null;
     let choices = [];
     const offer = (text, description, kind = '参数', edit = null) => choices.push({ text, description, kind, edit });
@@ -87,8 +90,8 @@
       if (branchesOnly) return;
       for (const name of Object.keys(state.tracking)) offer('origin/' + name, '本地远程跟踪引用', '引用');
       for (const name of Object.keys(state.tags || {})) offer(name, '本地版本标签', '标签');
-      (state.reflog || []).slice(0, 10).forEach((item, n) => offer('HEAD@{' + n + '}', item.message, '更新记录'));
       offer('HEAD', '当前提交', '引用');
+      (state.reflog || []).slice(0, 10).forEach((item, n) => offer('HEAD@{' + n + '}', item.message, '更新记录'));
       let id = headId(state);
       for (let n = 1; n <= 9; n++) {
         id = state.commits[id]?.parents[0]; if (!id) break;
@@ -99,7 +102,7 @@
       for (const commit of Object.values(state.commits).sort((a, b) => b.order - a.order)) {
         if (['revert', 'cherry-pick'].includes(before[0]) && commit.parents.length > 1) continue;
         offer(commit.id, commit.message, '提交');
-        if (prefix && /^[0-9a-f]/.test(prefix)) offer(commit.hash, commit.message, '提交');
+        if (/^[0-9a-f]/.test(foldedPrefix)) offer(commit.hash, commit.message, '提交');
       }
     };
     const newBranch = () => {
@@ -108,7 +111,7 @@
       offer(name, '可修改为你想创建的分支名', '新分支');
     };
     if (!before.length) {
-      if (prefix && 'git'.startsWith(prefix)) offer('git', '添加 Git 命令前缀', '命令');
+      if (prefix) offer('git', '添加 Git 命令前缀', '命令');
       for (const [name, [description]] of Object.entries(catalog)) offer(name, description, '命令');
     } else {
       const [name, ...args] = before, positional = args.filter(x => !x.startsWith('-'));
@@ -130,7 +133,7 @@
         case 'restore': {
           if (state.pending) break;
           if (['--source', '-s'].includes(args.at(-1))) { refs(); break; }
-          if (prefix.startsWith('--source=')) {
+          if (foldedPrefix.startsWith('--source=')) {
             for (const branch of Object.keys(state.branches)) offer('--source=' + branch, '从本地分支快照恢复', '引用');
             for (const branch of Object.keys(state.tracking)) offer('--source=origin/' + branch, '从远程跟踪引用恢复', '引用');
             for (const tag of Object.keys(state.tags || {})) offer('--source=' + tag, '从标签快照恢复', '标签');
@@ -289,8 +292,20 @@
         }
       }
     }
-    const seen = new Set();
-    return choices.filter(c => (c.edit === 'message' || (c.text.startsWith(prefix) && c.text !== active.value)) && !seen.has(c.text) && seen.add(c.text)).slice(0, 12).map(c => {
+    // 优先保留原样前缀和原有推荐顺序。已写对的 -d 等不能被 Tab 换成含义不同的 -D。
+    const exact = [], folded = [], seen = new Set();
+    const alreadyValid = choices.some(c => c.text === active.value);
+    for (const choice of choices) {
+      const { text, edit } = choice;
+      if (seen.has(text)) continue;
+      seen.add(text);
+      if (edit !== 'message') {
+        const lower = text.toLowerCase();
+        if (!lower.startsWith(foldedPrefix) || (alreadyValid && lower === active.value.toLowerCase())) continue;
+      }
+      (text.startsWith(prefix) ? exact : folded).push(choice);
+    }
+    return exact.concat(folded).slice(0, 12).map(c => {
       const text = c.edit === 'message' ? '""' : quote(c.text);
       const suffix = input.slice(active.end), space = !c.edit && !suffix ? ' ' : '';
       const value = input.slice(0, active.start) + text + space + suffix;

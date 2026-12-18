@@ -41,6 +41,20 @@ async function command(page, text) {
   assert.match(await page.locator('#terminal .terminal-command-status').last().textContent(), /成功|待解决冲突/);
 }
 
+test('输入小写 h 可用 Tab 补全 HEAD，混合大小写可选祖先引用，均不自动执行', async t => {
+  const page = await open(t);
+  const input = page.locator('#command');
+  await input.fill('git reset h');
+  assert.equal(await page.locator('#command-completions code').first().textContent(), 'HEAD');
+  await input.press('Tab');
+  assert.equal(await input.inputValue(), 'git reset HEAD ');
+  await input.fill('git reset HeAd~');
+  await input.press('ArrowDown');
+  await input.press('Enter');
+  assert.equal(await input.inputValue(), 'git reset HEAD~1 ');
+  assert.equal(await page.locator('.terminal-entry').count(), 0);
+});
+
 test('默认 main 与 dev 在三个身份中均为可直接切换的本地分支，重置和刷新恢复预设', async t => {
   const page = await open(t, { width: 390, height: 844 });
   for (const actor of ['local', 'remote', 'integrator']) {

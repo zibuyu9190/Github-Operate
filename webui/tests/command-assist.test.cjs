@@ -43,6 +43,33 @@ test('补全支持带 git 前缀与省略前缀，且不会改动仓库', () => 
   assert.deepEqual(sim.snapshot(), before);
 });
 
+test('忽略输入大小写补全命令、选项和引用，HEAD 优先于更新记录', () => {
+  const sim = new Simulator();
+  run(sim, 'git switch dev');
+  const before = sim.snapshot();
+  for (const [input, expected] of [
+    ['Gi', 'git'], ['git StaT', 'status'], ['git reset --So', '--soft'],
+    ['git reset h', 'HEAD'], ['git reset H', 'HEAD'], ['git reset Hea', 'HEAD'],
+    ['git reset head', 'HEAD'], ['git reset head~', 'HEAD~1'], ['git show HeAd@', 'HEAD@{0}'],
+    ['git restore --SoUrCe=he', '--source=HEAD'], ['git merge ORIGIN/M', 'origin/main'],
+    ['git show c2', 'C2'], ['git push ORI', 'origin']
+  ]) {
+    assert.equal(suggestions(sim, input)[0]?.label, expected, input);
+  }
+  assert.equal(suggestions(sim, 'git add rea hello.txt', 11)[0].value, 'git add README.md hello.txt');
+  assert.deepEqual(sim.snapshot(), before);
+});
+
+test('大小写不同的分支保留原名并优先匹配原样前缀，已写对的选项不反向补全', () => {
+  const sim = new Simulator();
+  run(sim, 'git branch FixLogin');
+  run(sim, 'git branch fixLogin');
+  assert.deepEqual(suggestions(sim, 'git switch fix').map(x => x.label), ['fixLogin', 'FixLogin']);
+  assert.equal(suggestions(sim, 'git switch FIXL')[0].value, 'git switch FixLogin ');
+  for (const option of ['-d', '-D']) assert.deepEqual(suggestions(sim, 'git branch ' + option), []);
+  assert.equal(suggestions(sim, 'git add -a')[0].label, '-A');
+});
+
 test('只补全支持的选项，不重复 log 选项或 reset 模式', () => {
   const sim = new Simulator('reset');
   assert.deepEqual(suggestions(sim, 'git log --oneline --').map(x => x.label), ['--graph', '--all']);
